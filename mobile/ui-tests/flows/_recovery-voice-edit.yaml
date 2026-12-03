@@ -1,0 +1,20 @@
+appId: online.luchik.helm.recovery
+---
+- launchApp
+- tapOn: "New thread"
+- tapOn: "Record voice"
+- assertVisible: "Transcribe recording"
+- assertVisible: "Recording.*"
+- tapOn: "Transcribe recording"
+- extendedWaitUntil:
+    visible: "Synthetic voice draft 7294"
+    timeout: 10000
+- assertVisible: "Transcription ready.*"
+- tapOn: "Message"
+- eraseText
+- inputText: " EDITED"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "RECOVERY_OK_7294"
+    timeout: 15000
+- assertVisible: ".*EDITED.*"

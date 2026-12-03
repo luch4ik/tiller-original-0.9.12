@@ -1,0 +1,10 @@
+appId: online.luchik.helm
+name: new thread hero
+---
+- launchApp
+- tapOn: "Open threads"
+- tapOn: "New thread"
+- extendedWaitUntil:
+    visible: "tiller"
+    timeout: 8000
+- takeScreenshot: out/06-new-thread

@@ -1,0 +1,9 @@
+[Unit]
+Description=Tiller voice signaling tunnel to new VPS
+After=network-online.target
+[Service]
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -L 127.0.0.1:9094:127.0.0.1:9094 -L 127.0.0.1:9095:127.0.0.1:9095 example-vps-secondary
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target

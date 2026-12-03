@@ -1,0 +1,14 @@
+appId: online.luchik.helm
+name: unsent draft survives background and does not leak to a new thread
+---
+- launchApp:
+    stopApp: false
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "TILLER DRAFT RECOVERY 7294"
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- assertVisible: "TILLER DRAFT RECOVERY 7294"
+- tapOn: "New thread"
+- assertNotVisible: "TILLER DRAFT RECOVERY 7294"

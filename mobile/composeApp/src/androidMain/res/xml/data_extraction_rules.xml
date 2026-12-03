@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- allowBackup is already false; this is the belt for API 31+ device-to-device
+     transfer, which does not honour allowBackup. Preferences hold the helm URL,
+     the encrypted pairing credential and the draft; the files domain holds the
+     daily-digest checkpoints (daily-digest-partial-*.json / -pending-*.json:
+     plaintext call transcripts and SMS bodies). None of it may migrate. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="sharedpref" />
+        <exclude domain="file" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="sharedpref" />
+        <exclude domain="file" />
+    </device-transfer>
+</data-extraction-rules>

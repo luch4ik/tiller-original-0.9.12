@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- QA only (-PtillerCarPreview=true -PtillerCandidate=true; never published): see
+     CarPreviewActivity and docs/ops/ANDROID-AUTO.md "Emulator preview". Exported so
+     `adb shell am start -n` can launch it on the tiller-car emulator. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name="online.luchik.helm.preview.CarPreviewActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Tiller"
+            android:screenOrientation="unspecified" />
+    </application>
+</manifest>

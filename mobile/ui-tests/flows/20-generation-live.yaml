@@ -1,0 +1,31 @@
+appId: online.luchik.helm
+name: synthetic image and speech generation on device
+---
+- launchApp
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "/img A simple blue ceramic cup on a white table, no text."
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "Generated image"
+    timeout: 210000
+- assertNotVisible: "Generation failed"
+- takeScreenshot: out/20-generated-image
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "/tts This is a synthetic Tiller audio test."
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "Generated speech"
+    timeout: 120000
+- tapOn: "Load audio"
+- extendedWaitUntil:
+    visible: "Play recording"
+    timeout: 20000
+- tapOn: "Play recording"
+- assertVisible: "Playing"
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- assertVisible: "Play recording"
+- takeScreenshot: out/20-generated-speech

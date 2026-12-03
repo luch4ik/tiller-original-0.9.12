@@ -1,0 +1,19 @@
+# systemd --user unit on partsbox (linger is on): ~/.config/systemd/user/home-lan-watch.service
+# Replaces the @reboot/pgrep cron pair (2026-11-28). lan-watch-guard.sh still
+# checks the status file every 5 min for a hung interpreter.
+[Unit]
+Description=Tiller home LAN watcher (tinytuya pushes -> hermes /up home feed)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/home/example/.venvs/tuya/bin/python -u /home/example/.local/bin/home-lan-watch.py
+Restart=always
+RestartSec=10
+Environment=PYTHONUNBUFFERED=1
+StandardOutput=append:/home/example/.home-lan-watch.log
+StandardError=append:/home/example/.home-lan-watch.log
+
+[Install]
+WantedBy=default.target

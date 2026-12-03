@@ -1,0 +1,26 @@
+appId: online.luchik.helm
+name: sheet + drawer transitions open AND fully dismiss
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 15000
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Close sheet"
+    timeout: 8000
+# Regression: Back must dismiss the Compose sheet, not finish MainActivity.
+- back
+- extendedWaitUntil:
+    visible: "Open threads"
+    timeout: 8000
+- tapOn: "Open threads"
+- extendedWaitUntil:
+    visible: "Close navigation menu"
+    timeout: 8000
+- back
+- extendedWaitUntil:
+    visible: "Open threads"
+    timeout: 8000
+- takeScreenshot: out/08-after-dismissals

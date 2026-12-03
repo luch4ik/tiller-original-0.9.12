@@ -1,0 +1,11 @@
+appId: online.luchik.helm
+name: loaded laptop live sessions
+---
+- launchApp
+- tapOn: "Open threads"
+- extendedWaitUntil:
+    visible: "live on laptop"
+    timeout: 30000
+- assertVisible: ".* · (busy|idle|detached)"
+- takeScreenshot: out/15-session-groups
+- back

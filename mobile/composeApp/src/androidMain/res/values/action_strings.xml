@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Quick Settings tile labels (≤18 characters). Action shortcut labels come from the helm catalog. -->
+<resources>
+    <string name="tile_gate">Main gate</string>
+    <string name="tile_lights">Lights off</string>
+</resources>

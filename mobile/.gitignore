@@ -1,0 +1,9 @@
+.gradle/
+build/
+composeApp/build/
+local.properties
+.kotlin/
+iosApp/build/
+iosApp/iosApp.xcodeproj/
+iosApp/Payload/
+*.ipa

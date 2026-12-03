@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- See Tiller in the launcher and hand update APKs to KingInstaller: both lookups need the
+         packages declared (Android 11 package visibility). Tiller does not install packages itself —
+         KingInstaller does (NativeUpdates.android.kt, docs/ops/ANDROID-AUTO.md). -->
+    <queries>
+        <package android:name="com.google.android.projection.gearhead" />
+        <package android:name="com.example.kinginstaller" />
+    </queries>
+    <application>
+        <!-- The update channel (state/AppUpdates.kt). scripts/publish-native.sh reads this marker
+             to route the APK to the Android Auto feed, and the app reads it to poll that feed. -->
+        <meta-data android:name="online.luchik.helm.channel" android:value="auto" />
+        <meta-data android:name="com.google.android.gms.car.application"
+            android:resource="@xml/tiller_automotive_app" />
+        <service android:name=".car.TillerCarService"
+            android:label="${tillerLabel}" android:icon="@mipmap/ic_launcher"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION" />
+                <category android:name="com.google.android.gms.car.category.CATEGORY_PROJECTION_OEM" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

@@ -1,0 +1,13 @@
+[Unit]
+Description=Tiller authenticated WebRTC signaling companion
+After=network-online.target ai-proxy.service
+[Service]
+ExecStart=/usr/bin/python3 /opt/tiller-realtime/realtime-proxy.py
+Environment=REALTIME_AUTH_FILE=/etc/tiller-realtime/auth.token
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target

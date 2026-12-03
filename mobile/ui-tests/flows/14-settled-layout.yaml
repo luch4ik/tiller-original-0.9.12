@@ -1,0 +1,24 @@
+appId: online.luchik.helm
+name: settled start and populated drawer without sending or device actions
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "New thread"
+    timeout: 15000
+- tapOn: "New thread"
+- extendedWaitUntil:
+    notVisible: "Reading recent activity"
+    timeout: 15000
+- extendedWaitUntil:
+    notVisible: "Reconnecting…"
+    timeout: 15000
+- assertVisible: "What would you like to do?"
+- takeScreenshot: out/14-start-settled
+- tapOn: "Open threads"
+- extendedWaitUntil:
+    notVisible: "Reading threads…"
+    timeout: 30000
+- assertVisible: "Search threads + Claude history"
+- takeScreenshot: out/14-drawer-settled
+- back
+- assertVisible: "Message"

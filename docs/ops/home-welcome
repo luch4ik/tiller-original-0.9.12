@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""home-welcome — Welcome mode: turn ON the welcome lights (outside) on arrival.
+
+Reads the "welcome_lights" inventory from /root/.config/luchik/goodbye.json.
+
+Usage:
+  home-welcome            # run for real
+  home-welcome --dry-run  # print the plan without touching anything
+
+2026-11-28 (devices lane): the lights go over the LAN through partsbox
+`homectl` (the Tuya cloud CLI has failed with "quota exhausted" since
+2026-09). Each light's (id, code) is mapped with `homectl targets --json`,
+which reads the partsbox key file (no device I/O), so re-paired ids and
+renamed modules are followed. A light without a LAN target is reported, never
+guessed.
+"""
+import json
+import subprocess
+import sys
+import time
+
+CONFIG = "/root/.config/luchik/goodbye.json"
+HOMECTL = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "partsbox-lan", "bin/homectl"]
+DELAY = 0.4
+
+
+def load_config():
+    with open(CONFIG) as f:
+        return json.load(f)
+
+
+def run(cmd):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        out = (p.stdout or "").strip()
+        err = (p.stderr or "").strip()
+        if p.returncode == 0:
+            return True, (out or "ok")
+        return False, (err or out or f"exit {p.returncode}")[:220]
+    except subprocess.TimeoutExpired:
+        return False, "timeout"
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
+def lan_targets():
+    """({(device_id, code): homectl target}, None) or (None, why). No device I/O."""
+    ok, out = run(HOMECTL + ["targets", "--json"])
+    if not ok:
+        return None, f"partsbox homectl unreachable ({out})"
+    try:
+        targets = json.loads(out)["targets"]
+        return {(t["device_id"], t["code"]): name for name, t in targets.items()}, None
+    except (ValueError, KeyError, TypeError):
+        return None, "homectl gave no target map"
+
+
+def main():
+    dry = "--dry-run" in sys.argv
+    cfg = load_config()
+    lights = cfg.get("welcome_lights", [])
+    if not lights:
+        print("no welcome_lights configured in goodbye.json")
+        return 0
+    results = []
+
+    def act(label, cmd):
+        if dry:
+            print(f"  [dry-run] {' '.join(cmd)}   # {label}")
+            return
+        ok, detail = run(cmd)
+        results.append((label, ok, detail))
+        print(f"  [{'ok ' if ok else 'FAIL'}] {label}: {detail}")
+
+    print(f"welcome mode{' (DRY RUN)' if dry else ''} — turning on welcome lights:")
+    targets, why = lan_targets()
+    for light in lights:
+        dev, name = light["id"], light.get("name", light["id"])
+        for code in light.get("codes", []):
+            target = (targets or {}).get((dev, code))
+            if not target:
+                detail = f"no LAN target ({why or 'not in the partsbox key-file map'})"
+                print(f"  [{'dry-run' if dry else 'SKIP'}] {name} {code}: {detail}")
+                if not dry:
+                    results.append((f"{name} {code}", False, detail))
+                continue
+            act(f"{name} {code}", HOMECTL + ["on", target])
+            if not dry:
+                time.sleep(DELAY)
+
+    if dry:
+        print("dry run complete — nothing was changed.")
+        return 0
+
+    failed = [r for r in results if not r[1]]
+    try:
+        subprocess.run(["/usr/local/bin/home-event", "execute", "welcome-lights",
+                        f"{len(results) - len(failed)}/{len(results)} ok"],
+                       timeout=10, capture_output=True)
+    except Exception:
+        pass
+    print(f"\ndone: {len(results) - len(failed)}/{len(results)} succeeded.")
+    if failed:
+        print("failures:")
+        for label, _, detail in failed:
+            print(f"  - {label}: {detail}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

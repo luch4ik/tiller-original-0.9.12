@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- ctp-mauve from web/src/styles.css: the one brand accent. -->
+    <color name="tiller_mauve">#CBA6F7</color>
+    <color name="ic_launcher_background">#000000</color>
+</resources>

@@ -1,0 +1,485 @@
+#!/home/example/.venvs/tuya/bin/python
+"""homectl — LOCAL (LAN, no Tuya cloud) control of the house via tinytuya.
+Zigbee devices ride the gateway session; the Wi-Fi curtain is direct.
+
+  homectl on|off|toggle <target>     targets: kitchen livingroom bedroom abovebed
+                                     bathroom laundry garden outside (+ any module in the key file)
+  homectl curtain open|close|stop    kitchen curtain (zigbee module: sw2=open sw1=close)
+  homectl curtain2 open|close|stop   Wi-Fi curtain switch
+  homectl curtain2 pct <0-100>
+  homectl status [target]            live read: one "target ON|off|?" line each
+  homectl status --json              everything the LAN can say, with a reason per device
+  homectl scan [seconds]             passive discovery: refresh the address cache, list what answered
+  homectl targets --json             the target map (from the key file; no device I/O)
+
+Keys: ~/.config/tiller/home-devices.json (0600, written by tuya-rekey; never
+printed). Addresses and protocol versions: lan_address (follows DHCP, cached).
+
+Exit codes: 0 ok, 1 device error, 2 usage, 3 key rejected (the devices were
+re-paired: run tuya-rekey), 4 not reachable on the LAN, 5 the device itself
+did not answer.
+"""
+import fcntl
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import home_devices  # noqa: E402
+import lan_address   # noqa: E402
+
+EXIT_OK, EXIT_DEVICE, EXIT_USAGE, EXIT_KEY, EXIT_UNREACHABLE, EXIT_NO_REPLY = 0, 1, 2, 3, 4, 5
+REASON_EXIT = {"key_rejected": EXIT_KEY, "gateway_unreachable": EXIT_UNREACHABLE,
+               "not_found": EXIT_UNREACHABLE, "device_offline": EXIT_NO_REPLY,
+               "asleep": EXIT_NO_REPLY, "busy": EXIT_NO_REPLY, "config_missing": EXIT_DEVICE, "error": EXIT_DEVICE}
+# Most specific first: a house-level cause explains every device under it.
+REASON_RANK = ["config_missing", "key_rejected", "gateway_unreachable", "not_found",
+               "device_offline", "busy", "error", "asleep"]
+REASON_TEXT = {
+    "key_rejected": "the device rejects the local key (re-paired in Smart Life: run tuya-rekey)",
+    "gateway_unreachable": "the zigbee gateway does not answer on the LAN",
+    "not_found": "the device is not on the home LAN",
+    "device_offline": "the gateway answers but this device does not",
+    "asleep": "battery sensor asleep (no reply is normal)",
+    "busy": "the device refused a second connection (the watcher holds one; the key is fine)",
+    "config_missing": "no local key on partsbox (~/.config/tiller/home-devices.json)",
+    "error": "unexpected device reply",
+}
+
+_tinytuya = None
+
+
+def tinytuya():
+    global _tinytuya
+    if _tinytuya is None:
+        import tinytuya as module
+        _tinytuya = module
+    return _tinytuya
+
+
+def classify(reply):
+    """None when `reply` carries device state, else a reason code.
+
+    tinytuya reports failures as dicts ({"Err": "914", ...}), not exceptions.
+    """
+    if isinstance(reply, dict):
+        if isinstance(reply.get("dps"), dict):
+            return None
+        err = str(reply.get("Err") or "")
+        if err == "914":
+            return "key_rejected"
+        if err in ("901", "905"):
+            return "unreachable"
+        if err and err != "902":
+            return "error"
+    return "no_reply"
+
+
+def socket_reason(result):
+    """tinytuya _get_socket() result -> reason (True means connected)."""
+    if result is True:
+        return None
+    return {914: "key_rejected", 901: "unreachable", 905: "unreachable"}.get(result, "unreachable")
+
+
+class Session:
+    """One LAN endpoint (the gateway, or the Wi-Fi curtain) with relocation.
+
+    A key failure first re-confirms where the device is (an address reused by
+    another device after DHCP looks exactly like a rotated key); an unreachable
+    address triggers a forced scan. Either way: one retry, then a reason.
+    """
+
+    def __init__(self, endpoint, persist=False, missing="not_found", label=None):
+        self.ep = endpoint
+        self.label = label              # the watcher's name for this session
+        self.persist = persist
+        self.missing = missing          # reason when the device is not on the LAN
+        self.where = None
+        self.device = None
+        self.state = None               # None until tried; "ok" or a reason
+        self.backoff = None             # the recorded rejection we are honouring, if any
+
+    def _build(self):
+        if not self.ep.get("key"):
+            raise LookupError("config_missing")
+        if self.where is None:
+            self.where = lan_address.resolve(self.ep)
+        device = tinytuya().Device(self.ep["id"], address=self.where["ip"], local_key=self.ep["key"],
+                                   version=self.where["version"], persist=self.persist)
+        device.set_socketTimeout(5)
+        self.device = device
+        return device
+
+    def close(self):
+        try:
+            if self.device is not None:
+                self.device.close()
+        except Exception:
+            pass
+        self.device = None
+
+    def relocate(self, reason):
+        """True when the device is somewhere else than where we just talked to it."""
+        before = (self.where or {}).get("ip"), (self.where or {}).get("version")
+        where = lan_address.confirm(self.ep) if reason == "key_rejected" else lan_address.resolve(self.ep, force=True)
+        if not where.get("found") or (where["ip"], where["version"] or before[1]) == before:
+            return False
+        self.where = {**where, "version": where["version"] or before[1]}
+        self.close()
+        return True
+
+    def final(self, reason):
+        self.state = {"key_rejected": "key_rejected", "unreachable": self.missing}.get(reason, reason)
+        if self.state == "key_rejected" and self.backoff is None:
+            if self.label and home_devices.key_proven(self.label):
+                # The watcher holds a session with this very key: the handshake
+                # failed (a busy device), the key did not. Never lock it out.
+                self.state = "busy"
+            else:
+                home_devices.mark_rejected(self.ep["id"], self.ep.get("key"), self.where)
+        return self.state
+
+    def retry_key(self, reason, attempt):
+        """914 can be a failed handshake as well as a wrong key: one more try."""
+        if reason == "key_rejected" and attempt == 0:
+            self.close()
+            time.sleep(2.0)
+            return True
+        return False
+
+    def held_back(self):
+        """True when this key was rejected recently: don't negotiate again (#581)."""
+        if self.state is None and self.ep.get("key"):
+            self.backoff = home_devices.rejected(self.ep["id"], self.ep["key"])
+            if self.backoff:
+                self.where = {"ip": self.backoff.get("ip"), "version": self.backoff.get("version"),
+                              "source": "rejection-backoff", "found": True}
+                self.state = "key_rejected"
+        return self.state == "key_rejected" and self.backoff is not None
+
+    def succeeded(self):
+        self.state = "ok"
+        home_devices.clear_rejected(self.ep["id"])
+
+    def connect(self):
+        """Gateway-style: establish the session only (a blocking gateway status()
+        trips tinytuya's Device22 detection). Returns "ok" or a reason."""
+        if self.held_back() or self.state is not None:
+            return self.state
+        for attempt in (0, 1):
+            try:
+                device = self.device or self._build()
+            except LookupError as exc:
+                return self.final(str(exc))
+            reason = socket_reason(device._get_socket(False))
+            if reason is None:
+                self.succeeded()
+                return "ok"
+            if attempt == 0 and (self.relocate(reason) or self.retry_key(reason, attempt)):
+                continue
+            return self.final(reason)
+        return self.final("unreachable")
+
+    def call(self, method, *args):
+        """Direct-device call with relocation. (reply, reason).
+
+        Wi-Fi devices like the curtain accept ONE local client: a second
+        handshake fails as 914. homectl calls are serialised box-wide."""
+        if self.held_back():
+            return None, "key_rejected"
+        lock_path = os.path.join(os.path.dirname(home_devices.REJECTIONS), f"direct-{self.ep['id']}.lock")
+        os.makedirs(os.path.dirname(lock_path), mode=0o700, exist_ok=True)
+        with open(lock_path, "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                return self._call(method, *args)
+            finally:
+                self.close()
+
+    def _call(self, method, *args):
+        for attempt in (0, 1):
+            try:
+                device = self.device or self._build()
+            except LookupError as exc:
+                return None, self.final(str(exc))
+            reply = getattr(device, method)(*args)
+            reason = classify(reply)
+            if method != "status" and reason == "no_reply":
+                reason = None        # writes may answer with nothing; the caller verifies
+            if reason is None:
+                self.succeeded()
+                return reply, None
+            if reason in ("key_rejected", "unreachable") and attempt == 0 and (
+                    self.relocate(reason) or self.retry_key(reason, attempt)):
+                continue
+            return reply, self.final(reason)
+        return None, self.final("unreachable")
+
+    def describe(self):
+        where = self.where or {}
+        out = {"id": self.ep["id"], "ip": where.get("ip"), "protocol": where.get("version"),
+               "address_source": where.get("source"), "state": self.state or "unknown"}
+        if self.backoff:
+            out["rejected_since"] = self.backoff.get("first_at")
+            out["retry_after"] = self.backoff.get("at", 0) + home_devices.KEY_BACKOFF_S
+        return out
+
+
+class House:
+    def __init__(self, registry=None):
+        self.reg = registry or home_devices.load()
+        self.gw = Session(self.reg.gateway(), persist=True, missing="gateway_unreachable", label="gateway")
+        self.curtain2 = Session(self.reg.curtain2(), missing="not_found", label="curtain2")
+
+    def sub_status(self, device_id, node_id, timeout=None):
+        """(dps, reason) for a zigbee sub-device."""
+        state = self.gw.connect()
+        if state != "ok":
+            return None, state
+        if timeout:
+            self.gw.device.set_socketTimeout(timeout)
+        try:
+            reply = tinytuya().Device(device_id, cid=node_id, parent=self.gw.device).status()
+        finally:
+            if timeout:
+                self.gw.device.set_socketTimeout(5)
+        reason = classify(reply)
+        if reason is None:
+            return reply["dps"], None
+        if reason in ("key_rejected", "unreachable"):
+            return None, self.gw.final(reason)
+        return None, "device_offline" if reason == "no_reply" else "error"
+
+    def set_sub(self, device_id, node_id, dp, value):
+        """None on an accepted write, else a reason. The caller verifies."""
+        state = self.gw.connect()
+        if state != "ok":
+            return state
+        reply = tinytuya().Device(device_id, cid=node_id, parent=self.gw.device).set_value(dp, value)
+        reason = classify(reply)
+        if reason in ("key_rejected", "unreachable"):
+            return self.gw.final(reason)
+        if isinstance(reply, dict) and reply.get("Error"):
+            return "error"
+        return None
+
+
+def worst(reasons):
+    present = [r for r in reasons if r]
+    return min(present, key=lambda r: REASON_RANK.index(r) if r in REASON_RANK else len(REASON_RANK)) if present else None
+
+
+def fail(reason, what):
+    print(f"error: {what}: {REASON_TEXT.get(reason, reason)} [{reason}]", file=sys.stderr)
+    return REASON_EXIT.get(reason, EXIT_DEVICE)
+
+
+def named(dps, mapping):
+    return {mapping.get(str(dp), f"dp_{dp}"): value for dp, value in (dps or {}).items()}
+
+
+def resolve_target(house, name):
+    targets = house.reg.targets()
+    name = name.casefold()
+    return name if name in targets else home_devices.ALIASES.get(name, name)
+
+
+def status_json(house, sensors=True):
+    reg = house.reg
+    out = {"schema": 1, "checked_at": round(time.time(), 3), "config": reg.summary(),
+           "devices": {}, "targets": {}}
+    reads = {}
+    for target, (node, dp, code, label, device_id) in reg.targets().items():
+        if device_id not in reads:
+            reads[device_id] = house.sub_status(device_id, node)
+            dps, reason = reads[device_id]
+            out["devices"][device_id] = {"state": reason or "ok", "via": "gateway", "node": node,
+                                         "status": named(dps, reg.dps(device_id, "switch2"))}
+        dps, reason = reads[device_id]
+        value = (dps or {}).get(str(dp))
+        out["targets"][target] = {"device_id": device_id, "code": code, "label": label,
+                                  "state": None if value is None else ("on" if value else "off"),
+                                  "reason": reason if dps is None else (None if value is not None else "device_offline")}
+    kitchen = reg.device_id_for_node(home_devices.KITCHEN_CURTAIN_NODE)
+    dps, reason = house.sub_status(kitchen, home_devices.KITCHEN_CURTAIN_NODE)
+    out["devices"][kitchen] = {"state": reason or "ok", "via": "gateway", "node": home_devices.KITCHEN_CURTAIN_NODE,
+                               "status": named(dps, reg.dps(kitchen, "switch2"))}
+    curtain = house.curtain2.ep["id"]
+    watched = home_devices.watcher_session("curtain2")
+    if (watched and watched.get("state") == "listening" and isinstance(watched.get("status"), dict)
+            and watched["status"] and home_devices.key_proven("curtain2")):
+        # The watcher holds the Wi-Fi curtain's session and sees every change:
+        # a second connection would only compete with it (and can fail as 914).
+        out["devices"][curtain] = {"state": "ok", "via": "watcher", "status": dict(watched["status"])}
+        house.curtain2.state = "ok"
+        house.curtain2.where = {"ip": watched.get("ip"), "version": watched.get("protocol"), "source": "watcher"}
+    else:
+        reply, reason = house.curtain2.call("status")
+        out["devices"][curtain] = {"state": reason or "ok", "via": "direct",
+                                   "status": named((reply or {}).get("dps") if not reason else None,
+                                                   reg.dps(curtain, "curtain2"))}
+    if sensors:
+        for node in reg.sensors():
+            device_id = reg.device_id_for_node(node)
+            dps, reason = house.sub_status(device_id, node, timeout=1.5)
+            if reason == "device_offline":
+                reason = "asleep"     # battery sensors sleep; the push feed carries their changes
+            out["devices"][device_id] = {"state": reason or "ok", "via": "gateway", "node": node,
+                                         "sleepy": True, "status": named(dps, reg.dps(device_id))}
+    out["gateway"] = house.gw.describe()
+    out["curtain2"] = house.curtain2.describe()
+    states = [row["state"] for row in out["devices"].values() if row["state"] not in ("ok", "asleep")]
+    out["reason"] = worst(states)
+    out["ok"] = out["reason"] is None
+    return out
+
+
+def cmd_status(house, args):
+    if "--json" in args:
+        out = status_json(house, sensors="--no-sensors" not in args)
+        print(json.dumps(out, sort_keys=True))
+        return EXIT_OK if out["ok"] else REASON_EXIT.get(out["reason"], EXIT_DEVICE)
+    rest = [a for a in args if not a.startswith("--")]
+    targets = house.reg.targets()
+    want = resolve_target(house, rest[0]) if rest else None
+    if want and want not in targets:
+        print(f"error: unknown target '{want}'", file=sys.stderr)
+        return EXIT_USAGE
+    reads, reasons = {}, []
+    for name, (node, dp, _code, _label, device_id) in targets.items():
+        if want and name != want:
+            continue
+        if device_id not in reads:
+            reads[device_id] = house.sub_status(device_id, node)
+        dps, reason = reads[device_id]
+        value = (dps or {}).get(str(dp))
+        if value is None:
+            reason = reason or "device_offline"
+            reasons.append(reason)
+            print(f"{name:<12} ?  ({reason})", flush=True)
+        else:
+            print(f"{name:<12} {'ON' if value else 'off'}", flush=True)
+    return REASON_EXIT.get(worst(reasons), EXIT_DEVICE) if reasons else EXIT_OK
+
+
+def cmd_switch(house, cmd, args):
+    if not args:
+        print(f"usage: homectl {cmd} <target>", file=sys.stderr)
+        return EXIT_USAGE
+    targets = house.reg.targets()
+    name = resolve_target(house, args[0])
+    if name not in targets:
+        print(f"error: unknown target '{name}' (options: {', '.join(targets)})", file=sys.stderr)
+        return EXIT_USAGE
+    node, dp, _code, _label, device_id = targets[name]
+    if cmd == "toggle":
+        dps, reason = house.sub_status(device_id, node)
+        if dps is None or str(dp) not in dps:
+            return fail(reason or "device_offline", f"{name}: cannot read state for toggle")
+        value = not dps[str(dp)]
+    else:
+        value = cmd == "on"
+    # zigbee modules can silently swallow a write right after another one,
+    # and the ACK doesn't prove the state changed — verify and resend once
+    last = None
+    for attempt in range(3):
+        if attempt:
+            time.sleep(0.6)
+        reason = house.set_sub(device_id, node, dp, value)
+        if reason in ("key_rejected", "gateway_unreachable", "config_missing"):
+            return fail(reason, name)
+        time.sleep(0.5)
+        dps, last = house.sub_status(device_id, node)
+        if dps is not None and dps.get(str(dp)) == value:
+            print(f"{name} -> {'ON' if value else 'off'}")
+            return EXIT_OK
+    return fail(last or "device_offline", f"{name}: state did not settle to {'ON' if value else 'off'}")
+
+
+def cmd_curtain(house, cmd, args):
+    if cmd == "curtain2" and args[:1] == ["pct"]:
+        try:
+            pct = int(args[1])
+            assert 0 <= pct <= 100
+        except (ValueError, IndexError, AssertionError):
+            print("usage: homectl curtain2 pct <0-100>", file=sys.stderr)
+            return EXIT_USAGE
+        _reply, reason = house.curtain2.call("set_value", 2, pct)
+        if reason:
+            return fail(reason, "curtain2 pct")
+        print(f"curtain2 -> {pct}%")
+        return EXIT_OK
+    if not args or args[0] not in ("open", "close", "stop"):
+        print("usage: homectl curtain|curtain2 open|close|stop | curtain2 pct <0-100>", file=sys.stderr)
+        return EXIT_USAGE
+    act = args[0]
+    if cmd == "curtain":
+        node = home_devices.KITCHEN_CURTAIN_NODE
+        did = house.reg.device_id_for_node(node)
+        # interlock: the opposite relay always goes off first
+        steps = [(2, False), (1, False)] if act == "stop" else (
+            [(1, False), (2, True)] if act == "open" else [(2, False), (1, True)])
+        for dp, value in steps:
+            reason = house.set_sub(did, node, dp, value)
+            if reason:
+                return fail(reason, f"curtain {act}")
+        print(f"curtain {act}")
+        return EXIT_OK
+    _reply, reason = house.curtain2.call("set_value", 1, act)
+    if reason:
+        return fail(reason, f"curtain2 {act}")
+    print(f"curtain2 {act}")
+    return EXIT_OK
+
+
+def cmd_targets(house, args):
+    """Which device id/code each target drives, for helms that route commands
+    here. Reads only the key file: cheap, and right after a re-pair."""
+    reg = house.reg
+    out = {"schema": 1, "config": reg.summary(),
+           "targets": {name: {"device_id": device_id, "code": code, "label": label, "node": node}
+                       for name, (node, _dp, code, label, device_id) in reg.targets().items()},
+           "kitchen_curtain": reg.device_id_for_node(home_devices.KITCHEN_CURTAIN_NODE),
+           "curtain2": house.curtain2.ep["id"]}
+    print(json.dumps(out, sort_keys=True))
+    return EXIT_OK
+
+
+def cmd_scan(house, args):
+    seconds = float(args[0]) if args else 20.0
+    heard = lan_address.discover(None, seconds)
+    for device_id, row in sorted(heard.items()):
+        print(f"{device_id}  {row['ip']:<15} v{row.get('version')}  {house.reg.name(device_id, '')}")
+    print(f"{len(heard)} device(s) heard in {seconds:.0f}s; cache {lan_address.CACHE_FILE}")
+    return EXIT_OK
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] in ("-h", "--help", "help"):
+        print(__doc__.strip(), file=sys.stderr)
+        return EXIT_USAGE
+    cmd = args[0].casefold()
+    house = House()
+    try:
+        if cmd == "status":
+            return cmd_status(house, args[1:])
+        if cmd in ("on", "off", "toggle"):
+            return cmd_switch(house, cmd, args[1:])
+        if cmd in ("curtain", "curtain2"):
+            return cmd_curtain(house, cmd, args[1:])
+        if cmd == "scan":
+            return cmd_scan(house, args[1:])
+        if cmd == "targets":
+            return cmd_targets(house, args[1:])
+    finally:
+        house.gw.close()
+        house.curtain2.close()
+    print(__doc__.strip(), file=sys.stderr)
+    return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

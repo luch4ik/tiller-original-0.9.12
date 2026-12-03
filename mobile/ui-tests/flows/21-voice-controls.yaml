@@ -1,0 +1,41 @@
+appId: online.luchik.helm
+name: native voice controls and cancellation without audio upload
+---
+# 2026-09-20: the voice call starts from the composer's live-voice button
+# (the Settings "Voice conversation" row no longer exists). The flow ends the
+# call it started so no realtime session is left running after the matrix.
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "New thread"
+    timeout: 15000
+- tapOn: "New thread"
+- extendedWaitUntil:
+    visible: "Start live voice"
+    timeout: 8000
+- tapOn: "Start live voice"
+- extendedWaitUntil:
+    visible: "Listening"
+    timeout: 30000
+- takeScreenshot: out/21-voice-listening
+- tapOn: "Mute"
+- assertVisible: "Muted"
+- tapOn: "Unmute"
+- assertVisible: "Listening"
+# Leaving the app ends the call unless "Continue with screen off" is on
+# (MainActivity.onStop). Accept both outcomes, but never leave a call running.
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible: "Listening|Muted|Start live voice"
+    timeout: 10000
+- takeScreenshot: out/21-voice-background-return
+- runFlow:
+    when:
+      visible: "End"
+    commands:
+      - tapOn: "End"
+- extendedWaitUntil:
+    visible: "Start live voice"
+    timeout: 10000

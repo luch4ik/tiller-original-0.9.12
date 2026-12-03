@@ -1,0 +1,19 @@
+appId: online.luchik.helm
+name: threads drawer + nav row
+---
+- launchApp
+- tapOn: "Open threads"
+- extendedWaitUntil:
+    visible: "Devices"
+    timeout: 8000
+- assertVisible: "Tiller"
+- assertVisible: "Devices"
+- assertVisible: "Call recordings"
+- assertVisible: "Settings"
+- assertVisible: "Search threads + Claude history"
+- tapOn: "Search threads + Claude history"
+- assertVisible: "Search conversations"
+- tapOn: "Close search"
+- assertVisible: "Search threads + Claude history"
+- takeScreenshot: out/01-drawer
+- back

@@ -1,0 +1,11 @@
+appId: online.luchik.helm
+name: launch and shell
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "Open threads"
+    timeout: 15000
+- assertVisible: "Open threads"
+- assertVisible: "New thread"
+- takeScreenshot: out/00-launch

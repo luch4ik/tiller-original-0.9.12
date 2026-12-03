@@ -1,0 +1,6 @@
+appId: online.luchik.helm.recovery
+---
+- launchApp:
+    stopApp: false
+- assertVisible: "PROCESS DEATH DRAFT 8294"
+- assertVisible: "RECOVERY_OK_7294"

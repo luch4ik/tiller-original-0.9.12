@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Action shortcut icon (generated with the actions lane, 2026-11-28). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FF1E2A30" android:pathData="M24,0A24,24 0,1 1,24 48A24,24 0,1 1,24 0z" />
+    <group android:translateX="12" android:translateY="12">
+        <path android:fillColor="#FFFFFFFF" android:pathData="M3,5h18v2H3z M4.5,7h2v11h-2z M8.75,7h2v11h-2z M13.25,7h2v11h-2z M17.5,7h2v11h-2z M3,18h18v2H3z" />
+    </group>
+</vector>

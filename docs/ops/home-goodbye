@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""home-goodbye — Goodbye mode: turn off all lights, the living-room AC, and the TV.
+
+Reads its device inventory and options from /root/.config/luchik/goodbye.json so the set
+of things switched off never drifts from what goodbye-gate checks for "still on".
+
+Usage:
+  home-goodbye                 # run for real (lights + AC + TV)
+  home-goodbye --lights-only   # only the lights (skip AC + TV) — used by daylight mode
+  home-goodbye --dry-run       # print the plan without touching anything
+  home-goodbye --force         # skip the occupancy guard
+
+Occupancy guard (full goodbye only, not --lights-only): before touching
+anything, `home-occupancy --for-goodbye` checks whether someone might still be
+home. Owner's phone on WiFi = their call, proceed. Owner absent but another
+phone / fresh wall-switch press / TV activity present = ABORT (exit 3) so
+nobody gets the lights killed on them by accident; rerun with --force to
+override. Guard errors never block (fail-open to preserve old behavior).
+
+2026-11-28 (devices lane): lights go over the LAN through partsbox `homectl`
+(the Tuya cloud CLI has failed with "quota exhausted" since 2026-09). Each
+light's (id, code) is mapped to a homectl target with `homectl targets --json`,
+which reads the partsbox key file (no device I/O), so re-paired ids and renamed
+modules are followed. A light without a LAN target is reported, never guessed.
+The AC goes through partsbox `acctl`. Its power command is a TOGGLE and nothing
+reads the unit back, so it is only sent while acctl's remembered state is fresh
+(AC_TRUST_S). An old "on" may be wrong, and toggling it would switch the AC ON
+in an empty house.
+"""
+import datetime
+import json
+import subprocess
+import sys
+import time
+import zoneinfo
+
+CONFIG = "/root/.config/luchik/goodbye.json"
+SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "partsbox-lan"]
+HOMECTL = SSH + ["bin/homectl"]
+ACCTL = SSH + ["bin/acctl"]
+TVCTL = "/usr/local/bin/tvctl"
+DELAY = 0.4          # pause between light writes (zigbee modules can swallow back-to-back writes)
+AC_TRUST_S = 12 * 3600
+LOCAL_ZONE = zoneinfo.ZoneInfo("Asia/Jerusalem")
+
+
+def load_config():
+    with open(CONFIG) as f:
+        return json.load(f)
+
+
+def run(cmd):
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        out = (p.stdout or "").strip()
+        err = (p.stderr or "").strip()
+        if p.returncode == 0:
+            return True, (out or "ok")
+        return False, (err or out or f"exit {p.returncode}")[:220]
+    except subprocess.TimeoutExpired:
+        return False, "timeout"
+    except Exception as e:
+        return False, f"{type(e).__name__}: {e}"
+
+
+def occupancy_guard():
+    """Returns (block: bool, line: str)."""
+    try:
+        p = subprocess.run(["/usr/local/bin/home-occupancy", "--for-goodbye"],
+                           capture_output=True, text=True, timeout=90)
+        line = (p.stdout or "").strip().splitlines()
+        return p.returncode == 0, (line[-1] if line else "")
+    except Exception as exc:
+        return False, f"occupancy check failed ({type(exc).__name__}) — proceeding"
+
+
+def lan_targets():
+    """({(device_id, code): homectl target}, None) or (None, why). No device I/O."""
+    ok, out = run(HOMECTL + ["targets", "--json"])
+    if not ok:
+        return None, f"partsbox homectl unreachable ({out})"
+    try:
+        targets = json.loads(out)["targets"]
+        return {(t["device_id"], t["code"]): name for name, t in targets.items()}, None
+    except (ValueError, KeyError, TypeError):
+        return None, "homectl gave no target map"
+
+
+def ac_memory():
+    """(power, age_s) from acctl's remembered state (it never reads the unit)."""
+    ok, out = run(ACCTL + ["status", "--json"])
+    if not ok:
+        return None, None
+    try:
+        state = json.loads(out)
+        stamp = datetime.datetime.fromisoformat(str(state.get("updated")))
+    except (ValueError, TypeError):
+        return None, None
+    if stamp.tzinfo is None:
+        stamp = stamp.replace(tzinfo=LOCAL_ZONE)
+    return state.get("power"), max(0.0, time.time() - stamp.timestamp())
+
+
+def main():
+    dry = "--dry-run" in sys.argv
+    lights_only = "--lights-only" in sys.argv
+    force = "--force" in sys.argv
+    cfg = load_config()
+    results = []
+
+    if not lights_only and not force:
+        block, line = occupancy_guard()
+        if line:
+            print(f"occupancy: {line}")
+        if block and not dry:
+            print("ABORTING goodbye — someone may still be home (use --force to override).")
+            return 3
+        if block and dry:
+            print("  [dry-run] a real run would ABORT here (occupancy guard).")
+
+    def act(label, cmd):
+        if dry:
+            print(f"  [dry-run] {' '.join(cmd)}   # {label}")
+            return
+        ok, detail = run(cmd)
+        results.append((label, ok, detail))
+        print(f"  [{'ok ' if ok else 'FAIL'}] {label}: {detail}")
+
+    def skip(label, why):
+        print(f"  [{'dry-run' if dry else 'SKIP'}] {label}: {why}")
+        if not dry:
+            results.append((label, False, why))
+
+    scope = "lights only" if lights_only else "lights + AC + TV"
+    print(f"goodbye mode{' (DRY RUN)' if dry else ''} — turning off {scope}:")
+
+    targets, why = lan_targets()
+    for light in cfg.get("lights", []):
+        dev, name = light["id"], light.get("name", light["id"])
+        for code in light.get("codes", []):
+            target = (targets or {}).get((dev, code))
+            if not target:
+                skip(f"{name} {code}", f"no LAN target ({why or 'not in the partsbox key-file map'})")
+                continue
+            act(f"{name} {code}", HOMECTL + ["off", target])
+            if not dry:
+                time.sleep(DELAY)
+
+    if not lights_only:
+        ac = cfg.get("ac", {})
+        if ac.get("enabled"):
+            power, age = ac_memory()
+            if power == "off":
+                print("  AC: already off by acctl's memory — nothing sent")
+            elif power == "on" and age is not None and age < AC_TRUST_S:
+                act("living-room AC off", ACCTL + ["off"])
+            else:
+                when = f"{age / 3600:.0f} h ago" if age is not None else "at an unknown time"
+                skip("living-room AC off", f"acctl remembers '{power}' from {when}: too old to trust a power "
+                     "TOGGLE (it could switch the AC on); `acctl sync on|off` fixes the memory")
+
+        if cfg.get("tv", {}).get("enabled"):
+            act("TV power off", [TVCTL, "power", "off"])
+
+    if dry:
+        print("dry run complete — nothing was changed.")
+        return 0
+
+    failed = [r for r in results if not r[1]]
+    mode = "goodbye-lights-only" if lights_only else "goodbye"
+    try:
+        subprocess.run(["/usr/local/bin/home-event", "execute", mode,
+                        f"{len(results) - len(failed)}/{len(results)} ok"],
+                       timeout=10, capture_output=True)
+    except Exception:
+        pass
+    print(f"\ndone: {len(results) - len(failed)}/{len(results)} succeeded.")
+    if failed:
+        print("failures:")
+        for label, _, detail in failed:
+            print(f"  - {label}: {detail}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

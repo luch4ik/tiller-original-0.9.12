@@ -1,0 +1,10 @@
+[Unit]
+Description=Check stable Tiller web/server changes
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=60s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

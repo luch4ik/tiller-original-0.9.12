@@ -1,0 +1,157 @@
+--- a/relay-tuya-bridge.py
++++ b/relay-tuya-bridge.py
+@@ -35,6 +35,8 @@
+ import urllib.parse
+ from concurrent.futures import ThreadPoolExecutor
+ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
++from home_ir import IrBridge, IrError
++from home_tv import TvBridge, TvError
+ 
+ TUYA = "/usr/local/bin/tuya"
+ PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8660
+@@ -117,6 +119,8 @@
+ _tuya_lock = threading.Lock()
+ _tuya_mod = None
+ _tuya_api = None
++_ir_bridge = IrBridge()
++_tv_bridge = TvBridge()
+ 
+ 
+ def run_tuya(args, timeout=30):
+@@ -456,69 +460,15 @@
+ }
+ LAN_ADDRESSABLE |= set(IR_REMOTES)
+ 
+-_ir_keys_cache = (0.0, {})
+-IR_KEYS_TTL = 60.0
+-
+-
+-def ir_ready():
+-    """Whether IR can actually fire, not merely whether codes were learned.
+-
+-    `irctl` falls back to the Tuya cloud lane -- quota-dead -- until the local
+-    blaster is configured. A key that is learned but unroutable is not a
+-    control, so the tile stays hidden until this is true.
++def ir_keys():
++    """Stored, decoded keys from the configured local IR backend.
++
++    The helper supports the existing Zigbee gateway as well as an optional
++    ESP32/Broadlink blaster. Its inventory never transmits an IR command.
+     """
+-    try:
+-        proc = subprocess.run(["ssh", "partsbox-lan", "test", "-f",
+-                               "/home/example/.config/ir-blaster/config.json"],
+-                              capture_output=True, timeout=20)
+-        return proc.returncode == 0
+-    except (subprocess.TimeoutExpired, OSError):
+-        return False
+-
+-
+-def ir_keys():
+-    """{remote: [key, ...]} of codes actually learned on partsbox.
+-
+-    Learn with `irctl learn <remote> <key>` at the blaster; this only reads.
+-    """
+-    global _ir_keys_cache
+-    now = time.time()
+-    if now - _ir_keys_cache[0] < IR_KEYS_TTL:
+-        return _ir_keys_cache[1]
+-    if not ir_ready():
+-        _ir_keys_cache = (now, {})
+-        return {}
+-    try:
+-        proc = subprocess.run(["ssh", "partsbox-lan", "bin/irctl", "keys"],
+-                              capture_output=True, text=True, timeout=20)
+-        out = proc.stdout if proc.returncode == 0 else ""
+-    except (subprocess.TimeoutExpired, OSError):
+-        out = ""
+-    learned = {}
+-    for line in out.splitlines():
+-        parts = line.split()
+-        if len(parts) >= 2:
+-            learned.setdefault(parts[0], []).append(parts[1])
+-    if learned or not _ir_keys_cache[1]:
+-        _ir_keys_cache = (now, learned)
+-    return _ir_keys_cache[1]
+-
+-
+-def fire_ir(device_id, key):
+-    """One keypress on the local blaster. Returns (ok, error)."""
+-    remote = IR_REMOTES.get(device_id)
+-    if not remote:
+-        return False, "not an IR device"
+-    if key not in ir_keys().get(remote, []):
+-        return False, "no code learned for %s/%s" % (remote, key)
+-    try:
+-        proc = subprocess.run(["ssh", "partsbox-lan", "bin/irctl", remote, key],
+-                              capture_output=True, text=True, timeout=20)
+-    except (subprocess.TimeoutExpired, OSError) as exc:
+-        return False, "blaster unreachable: %s" % exc
+-    if proc.returncode != 0:
+-        return False, (proc.stderr or proc.stdout or "irctl failed").strip()[:200]
+-    return True, None
++    return {IR_REMOTES[row["id"]]: row["keys"]
++            for row in _ir_bridge.snapshot()["remotes"]
++            if row["id"] in IR_REMOTES and row["available"]}
+ 
+ 
+ # The living-room AC: KELON 48-bit IR through partsbox `acctl` (power is a
+@@ -1306,6 +1256,12 @@
+     def do_GET(self):
+         parts = urllib.parse.urlsplit(self.path)
+         path = parts.path
++        if path == "/tv":
++            self._json(_tv_bridge.snapshot())
++            return
++        if path == "/ir":
++            self._json(_ir_bridge.snapshot())
++            return
+         if path == "/devices":
+             # Was cloud-only and returned [] for weeks. Serve the same inventory
+             # the snapshot does, so the endpoint means something again.
+@@ -1388,23 +1344,30 @@
+                 return
+             self._json({"ok": True, "result": out, "state": state, "lane": "ir"})
+             return
++        if self.path == "/tv":
++            try:
++                length = int(self.headers.get("Content-Length", "0"))
++                if not 0 < length <= 4096:
++                    self._json({"error": "Invalid TV command size"}, 413)
++                    return
++                self._json(_tv_bridge.send(json.loads(self.rfile.read(length))))
++            except (ValueError, json.JSONDecodeError):
++                self._json({"error": "Invalid TV command"}, 400)
++            except TvError as error:
++                self._json({"error": str(error)}, error.status)
++            return
+         if self.path == "/ir":
+-            length = int(self.headers.get("Content-Length", "0"))
+             try:
+-                request = json.loads(self.rfile.read(length) or b"{}")
+-            except json.JSONDecodeError:
+-                self._json({"error": "invalid json"}, 400)
+-                return
+-            device_id = str(request.get("device_id") or "")
+-            key = str(request.get("key") or "")
+-            if not re.fullmatch(r"[a-z0-9]{20,25}", device_id) or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", key):
+-                self._json({"error": "invalid ir request"}, 400)
+-                return
+-            ok, error = fire_ir(device_id, key)
+-            if not ok:
+-                self._json({"error": error}, 502)
+-                return
+-            self._json({"device_id": device_id, "key": key, "ok": True, "lane": "ir"})
++                length = int(self.headers.get("Content-Length", "0"))
++                if not 0 < length <= 4096:
++                    self._json({"error": "Invalid IR command size"}, 413)
++                    return
++                request = json.loads(self.rfile.read(length))
++                self._json(_ir_bridge.send(request))
++            except (ValueError, json.JSONDecodeError):
++                self._json({"error": "Invalid IR command"}, 400)
++            except IrError as error:
++                self._json({"error": str(error)}, error.status)
+             return
+         if self.path == "/note":
+             # A LAN write made by another local controller (the helm has its own

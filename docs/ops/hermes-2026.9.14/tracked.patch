@@ -1,0 +1,375 @@
+diff --git a/agent/auxiliary_client.py b/agent/auxiliary_client.py
+index 8d293f0..f217d7d 100644
+--- a/agent/auxiliary_client.py
++++ b/agent/auxiliary_client.py
+@@ -3146,7 +3146,7 @@ def _is_unsupported_parameter_error(exc: Exception, param: str) -> bool:
+         return False
+     err_lower = str(exc).lower()
+     return param_lower in err_lower and _contains_any(err_lower, (
+-        "unsupported parameter", "unsupported_parameter", "not supported", "does not support",
++        "unsupported parameter", "unsupported_parameter", "not supported", "does not support", "doesn't support",
+         "unknown parameter", "unrecognized request argument", "unrecognized parameter", "invalid parameter",
+     ))
+ 
+diff --git a/agent/chat_completion_helpers.py b/agent/chat_completion_helpers.py
+index 13dc0df..9b55f52 100644
+--- a/agent/chat_completion_helpers.py
++++ b/agent/chat_completion_helpers.py
+@@ -2796,7 +2796,8 @@ class _StreamingCall(StreamingWaitMonitor):
+             if hasattr(chunk, "usage") and chunk.usage:
+                 usage_obj = chunk.usage
+ 
+-            reasoning_text = getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None)
++            reasoning_text = flatten_message_text(
++                getattr(delta, "reasoning_content", None) or getattr(delta, "reasoning", None), sep="")
+             if reasoning_text:
+                 # Summary-part models omit the separator between markdown blocks; re-insert it.
+                 reasoning_text = separate_glued_reasoning_blocks(
+diff --git a/gateway/platforms/api_server.py b/gateway/platforms/api_server.py
+index 5c4a2bf..5816990 100644
+--- a/gateway/platforms/api_server.py
++++ b/gateway/platforms/api_server.py
+@@ -1538,6 +1538,8 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+             ("GET", "/v1/artifacts/download/{artifact_id}", self._handle_artifact_download),
+             ("GET", "/v1/skills", self._handle_skills),
+             ("GET", "/v1/toolsets", self._handle_toolsets),
++            ("GET", "/api/tiller/deliveries", self._handle_deliveries),
++            ("POST", "/v1/runs/{run_id}/clarify", self._handle_run_clarify),
+             ("GET", "/api/sessions", self._handle_list_sessions),
+             ("POST", "/api/sessions", self._handle_create_session),
+             ("GET", "/api/sessions/{session_id}", self._handle_get_session),
+@@ -2121,7 +2123,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+         model_options: Optional[Dict[str, Any]] = None, route: Optional[Dict[str, Any]] = None,
+         session_model: Optional[str] = None, confirmed_runtime_lock: bool = False,
+         room_dispatch: Optional[Dict[str, Any]] = None,
+-        room_execution_policy: Optional[Dict[str, Any]] = None) -> Any:
++        room_execution_policy: Optional[Dict[str, Any]] = None, disable_tools: bool = False) -> Any:
+         """Create an AIAgent from the gateway runtime config + platform toolsets.
+         ``gateway_session_key`` persists across transcripts (memory scope), unlike ``session_id``;
+         ``route`` / ``session_model`` are mutually exclusive; ``confirmed_runtime_lock`` beats the
+@@ -2163,7 +2165,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+             "model": model, **runtime_kwargs, **_checkpoint_agent_kwargs(user_config),
+             "max_iterations": max_iterations, "quiet_mode": True, "verbose_logging": False,
+             "ephemeral_system_prompt": ephemeral_system_prompt or None,
+-            "enabled_toolsets": enabled_toolsets, "session_id": session_id,
++            "enabled_toolsets": [] if disable_tools else enabled_toolsets, "session_id": session_id,
+             "platform": "api_server",
+             "stream_delta_callback": stream_delta_callback,
+             "tool_progress_callback": tool_progress_callback,
+@@ -2177,6 +2179,10 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+         if request_service_tier is not _REQUEST_OPTION_MISSING:
+             agent_kwargs["service_tier"] = request_service_tier
+         agent = AIAgent(**agent_kwargs)
++        if confirmed_runtime_lock:
++            # Named provider profiles resolve to an engine provider (e.g. custom).
++            # Pin the resolved request, not the profile's display alias.
++            agent._tiller_locked_runtime = {"provider": runtime_kwargs.get("provider"), "model": model}
+         route_source = (
+             "session_model_lock" if confirmed_runtime_lock
+             else "session_model_override" if session_override
+@@ -3617,6 +3623,9 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+         route = route or {}
+         requested_runtime = requested_runtime or {}
+         if confirmed_runtime_lock:
++            locked = getattr(agent, "_tiller_locked_runtime", None)
++            if isinstance(locked, dict):
++                route = locked
+             expected_provider = self._clean_runtime_id(
+                 route.get("provider") or requested_runtime.get("provider"), max_len=80)
+             expected_model = self._clean_runtime_id(route.get("model") or requested_runtime.get("model"))
+@@ -3978,6 +3987,7 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+                 return False
+             from gateway.platforms.shared_ingress import listener_base_url
+             self._mark_connected(listener_base=listener_base_url(self._host, self._port))
++            self._tiller_background_task = asyncio.create_task(self._tiller_background_loop())
+             logger.info(
+                 "[%s] API server listening on http://%s:%d (model: %s)",
+                 self.name, self._host, self._port, self._model_name)
+@@ -3996,6 +4006,10 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+         failed reconnects and turns the whole gateway into a zombie (OSError: [Errno 24] Too many open
+         files, #37011).
+         """
++        task = getattr(self, "_tiller_background_task", None)
++        if task is not None:
++            task.cancel()
++            await asyncio.gather(task, return_exceptions=True)
+         self._mark_disconnected()
+         if self._response_store is not None:
+             try:
+@@ -4019,7 +4033,20 @@ class APIServerAdapter(OpenAICompatRoutesMixin, BasePlatformAdapter):
+         self, chat_id: str, content: str, reply_to: Optional[str] = None,
+         metadata: Optional[Dict[str, Any]] = None) -> SendResult:
+         """Not used — the HTTP request/response cycle handles delivery directly."""
+-        return SendResult(success=False, error="API server uses HTTP request/response, not send()")
++        from gateway.platforms.tiller_compat import send
++        return await send(self, chat_id, content, reply_to, metadata)
++
++    async def _handle_run_clarify(self, request):
++        from gateway.platforms.tiller_compat import _handle_run_clarify
++        return await _handle_run_clarify(self, request)
++
++    async def _handle_deliveries(self, request):
++        from gateway.platforms.tiller_compat import _handle_deliveries
++        return await _handle_deliveries(self, request)
++
++    async def _tiller_background_loop(self):
++        from gateway.platforms.tiller_compat import _tiller_background_loop
++        return await _tiller_background_loop(self)
+ 
+     async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:
+         """Return basic info about the API server."""
+diff --git a/gateway/platforms/api_server_runs.py b/gateway/platforms/api_server_runs.py
+index 3976ff0..d52093f 100644
+--- a/gateway/platforms/api_server_runs.py
++++ b/gateway/platforms/api_server_runs.py
+@@ -392,6 +392,10 @@ async def _handle_runs(self, request: "web.Request", *, _api_server) -> "web.Res
+     body, room_error = await self._normalize_room_dispatch(request, body)
+     if room_error is not None:
+         return room_error
++    runtime_request = self._session_runtime_request_from_body(body)
++    lock_error = self._runtime_lock_error(runtime_request)
++    if lock_error is not None:
++        return lock_error
+     room_dispatch, room_execution_policy = (
+         v if isinstance(v, dict) else None for v in (
+             (body.get("hosted_room_dispatch"), body.get("_room_execution_policy"))
+@@ -472,7 +476,8 @@ async def _handle_runs(self, request: "web.Request", *, _api_server) -> "web.Res
+     session_history_delivery = not previous_response_id and not conversation_history
+     if not conversation_history and selected_session_id and not previous_response_id:
+         conversation_history = await self._conversation_history_for_session(str(selected_session_id))
+-    q = self._run_streams[run_id] = asyncio.Queue()
++    from gateway.platforms.tiller_compat import _RunEventStream
++    q = self._run_streams[run_id] = _RunEventStream(run_id)
+     created_at = self._run_streams_created[run_id] = time.time()
+     self._run_approval_sessions[run_id] = run_id  # approval session key (see _RunLaunch)
+     initial_status = self._set_run_status(
+@@ -493,7 +498,10 @@ async def _handle_runs(self, request: "web.Request", *, _api_server) -> "web.Res
+         conversation_history, session_history_delivery,
+         agent_kwargs=dict(
+             ephemeral_system_prompt=instructions, session_id=session_id, gateway_session_key=gateway_session_key,
+-            route=route, room_dispatch=room_dispatch, room_execution_policy=room_execution_policy,
++            route=runtime_request.get("route") if runtime_request.get("require_model_lock") else route,
++            confirmed_runtime_lock=bool(runtime_request.get("require_model_lock")),
++            disable_tools=body.get("tool_choice") == "none",
++            room_dispatch=room_dispatch, room_execution_policy=room_execution_policy,
+             **{k: agent_overrides.get(k) for k in ("requested_model", "requested_provider", "model_options")}),
+         request_profile=_api_server._api_request_profile.get(),
+         browser_control_principal=_api_server._api_request_browser_control_principal.get(),
+@@ -582,6 +590,7 @@ def _make_approval_notify(self, run: _RunLaunch, *, _api_server) -> Callable[[Di
+ 
+     def _approval_notify(approval_data: Dict[str, Any]) -> None:
+         event = dict(approval_data or {})
++        event["approval_id"] = event.get("request_id")
+         # Clients must never receive the raw flagged command: redact before it hits the stream.
+         # Redact credentials from the command before it enters the SSE/API event stream — same egress bug as
+         # #48456, second transport: API/desktop clients would otherwise receive the raw command Tirith
+@@ -623,11 +632,17 @@ async def _execute_run(self, run: _RunLaunch, *, _api_server) -> None:
+         if run_id in self._stopping_run_ids:
+             _finish("cancelled")
+             return
+-        with self._profile_scope(run.request_profile):
+-            agent = self._create_agent(
+-                stream_delta_callback=_text_cb, tool_progress_callback=self._make_run_event_callback(run_id, loop),
+-                **run.agent_kwargs)
++        from gateway.platforms import tiller_compat
++        callbacks = tiller_compat.tool_callbacks(self, run, loop)
++        def create():
++            with self._profile_scope(run.request_profile):
++                return self._create_agent(stream_delta_callback=_text_cb, **callbacks, **run.agent_kwargs)
++        agent = await asyncio.to_thread(create)
+         self._active_run_agents[run_id] = agent
++        if run_id in self._stopping_run_ids:
++            _finish("cancelled")
++            return
++        tiller_compat.bind_clarify(self, run, agent, loop)
+         approval_notify = _make_approval_notify(self, run, _api_server=_api_server)
+         result, usage = await loop.run_in_executor(
+             None, lambda: _run_agent_sync(self, run, agent, approval_notify, _api_server=_api_server))
+@@ -641,7 +656,10 @@ async def _execute_run(self, run: _RunLaunch, *, _api_server) -> None:
+         else:
+             # Undelivered steer text rides on the terminal event/status for client replay.
+             extra = {"pending_steer": result["pending_steer"]} if result.get("pending_steer") else {}
+-            _finish("completed", extra, output=result.get("final_response", ""), usage=usage)
++            runtime = self._turn_runtime_metadata(agent, route=run.agent_kwargs.get("route"),
++                requested_runtime={"model": run.agent_kwargs.get("requested_model"), "provider": run.agent_kwargs.get("requested_provider")},
++                route_source="request", confirmed_runtime_lock=run.agent_kwargs.get("confirmed_runtime_lock", False))
++            _finish("completed", extra, output=result.get("final_response", ""), usage=usage, runtime=runtime)
+     except asyncio.CancelledError:
+         _finish("cancelled")
+         raise
+@@ -663,6 +681,10 @@ async def _execute_run(self, run: _RunLaunch, *, _api_server) -> None:
+ 
+ def _unregister_approval_notify(approval_session_key: Optional[str]) -> None:
+     """Best-effort release of a run's approval waiter (no-op without a key)."""
++    with suppress(Exception):
++        from tools.clarify_gateway import clear_session
++        if approval_session_key:
++            clear_session(approval_session_key)
+     with suppress(Exception):
+         from tools.approval import unregister_gateway_notify
+         if approval_session_key:
+@@ -721,6 +743,8 @@ async def _handle_get_run(self, request: "web.Request", *, _api_server) -> "web.
+ 
+ async def _handle_run_events(self, request: "web.Request", *, _api_server) -> "web.StreamResponse":
+     """GET /v1/runs/{run_id}/events — stream structured agent lifecycle events."""
++    from gateway.platforms.tiller_compat import _handle_run_events as replay
++    return await replay(self, request)
+     auth_err = self._check_auth(request)
+     if auth_err:
+         return auth_err
+@@ -788,7 +812,7 @@ async def _handle_run_approval(self, request: "web.Request", *, _api_server) ->
+     raw_choice = str(body.get("choice", "")).strip().lower()
+     choice = _APPROVAL_CHOICE_ALIASES.get(raw_choice, raw_choice)
+     room_scoped = bool(self._room_grant_token(request))
+-    raw_request_id = body.get("request_id")
++    raw_request_id = body.get("request_id", body.get("approval_id"))
+     request_id = raw_request_id.strip() if isinstance(raw_request_id, str) else ""
+     # Room grants may resolve exactly one request and never widen to session/always.
+     allowed = {"once", "deny"} if room_scoped else {"once", "session", "always", "deny"}
+@@ -848,7 +872,7 @@ async def _handle_steer_run(self, request: "web.Request", *, _api_server) -> "we
+             _openai_error, "Missing non-empty steer text; expected 'input', 'message', or 'text'.",
+             code="invalid_steer_input", status=400)
+     try:
+-        accepted = bool(agent.steer(steer_text))
++        accepted = bool(agent.redirect(steer_text))
+     except Exception as exc:
+         logger.exception("[api_server] steer failed for run %s", run_id)
+         return _json_error(_openai_error, _api_server._redact_api_error_text(exc), code="steer_failed", status=500)
+@@ -874,6 +898,8 @@ async def _handle_stop_run(self, request: "web.Request", *, _api_server) -> "web
+             code="run_not_active", status=409)
+     self._set_run_status(run_id, "stopping", last_event="run.stopping")
+     self._stopping_run_ids.add(run_id)
++    from tools.clarify_gateway import clear_session
++    clear_session(self._run_approval_sessions.get(run_id, run_id))
+     if agent is not None:
+         with suppress(Exception):
+             _api_server.request_hard_interrupt(agent, "Stop requested via API")
+diff --git a/tests/gateway/test_api_server.py b/tests/gateway/test_api_server.py
+index 47ddc6a..7afb085 100644
+--- a/tests/gateway/test_api_server.py
++++ b/tests/gateway/test_api_server.py
+@@ -1986,12 +1986,12 @@ class TestMultipleSystemMessages:
+ 
+ class TestSendMethod:
+     @pytest.mark.asyncio
+-    async def test_send_returns_not_supported(self):
++    async def test_send_rejects_unknown_conversation(self):
+         config = PlatformConfig(enabled=True)
+         adapter = APIServerAdapter(config)
+         result = await adapter.send("chat1", "hello")
+         assert result.success is False
+-        assert "HTTP request/response" in result.error
++        assert "conversation not found" in result.error
+ 
+ 
+ class TestPlatformEventCallbackEndpoint:
+diff --git a/tests/gateway/test_api_server_runs.py b/tests/gateway/test_api_server_runs.py
+index 273ef8c..6934570 100644
+--- a/tests/gateway/test_api_server_runs.py
++++ b/tests/gateway/test_api_server_runs.py
+@@ -542,7 +542,7 @@ class TestSteerRun:
+             "run_id": "run_123",
+             "accepted": True,
+         }
+-        agent.steer.assert_called_once_with("tighten the ending")
++        agent.redirect.assert_called_once_with("tighten the ending")
+         assert adapter._run_statuses["run_123"]["last_event"] == "run.steered"
+         event = queue.get_nowait()
+         assert event["event"] == "run.steered"
+@@ -618,7 +618,7 @@ class TestSteerRun:
+ 
+                 start_resp = await cli.post("/v1/runs", json={"input": "hello"})
+                 run_id = (await start_resp.json())["run_id"]
+-                assert run_started.wait(timeout=3.0)
++                assert await asyncio.to_thread(run_started.wait, 3.0)
+ 
+                 stop_resp = await cli.post(f"/v1/runs/{run_id}/stop")
+                 assert stop_resp.status == 200
+@@ -700,7 +700,7 @@ class TestRunLifecycleSweep:
+                 start_resp = await cli.post("/v1/runs", json={"input": "hello"})
+                 assert start_resp.status == 202
+                 run_id = (await start_resp.json())["run_id"]
+-                assert agent_ready.wait(timeout=3.0)
++                assert await asyncio.to_thread(agent_ready.wait, 3.0)
+ 
+                 task = adapter._active_run_tasks[run_id]
+                 assert isinstance(task, asyncio.Task)
+@@ -867,7 +867,7 @@ class TestStopRun:
+ 
+                 resp = await cli.post("/v1/runs", json={"input": "hello"})
+                 run_id = (await resp.json())["run_id"]
+-                assert started.wait(timeout=3)
++                assert await asyncio.to_thread(started.wait, 3)
+ 
+                 stop_resp = await cli.post(f"/v1/runs/{run_id}/stop")
+                 assert stop_resp.status == 200
+@@ -905,7 +905,7 @@ class TestStopRun:
+                 run_id = data["run_id"]
+ 
+                 # Wait for agent to start running in the thread
+-                agent_ready.wait(timeout=3.0)
++                assert await asyncio.to_thread(agent_ready.wait, 3.0)
+                 await asyncio.sleep(0.1)
+ 
+                 # Verify agent ref is stored
+@@ -947,7 +947,7 @@ class TestStopRun:
+                 data = await resp.json()
+                 run_id = data["run_id"]
+ 
+-                agent_ready.wait(timeout=3.0)
++                assert await asyncio.to_thread(agent_ready.wait, 3.0)
+                 await asyncio.sleep(0.1)
+ 
+                 # Subscribe to events in background
+diff --git a/tools/clarify_gateway.py b/tools/clarify_gateway.py
+index e33a5ff..6eaabea 100644
+--- a/tools/clarify_gateway.py
++++ b/tools/clarify_gateway.py
+@@ -87,11 +87,11 @@ def wait_for_response(clarify_id: str, timeout: float) -> Optional[str]:
+     return entry.response
+ 
+ 
+-def resolve_gateway_clarify(clarify_id: str, response: str) -> bool:
++def resolve_gateway_clarify(clarify_id: str, response: str, *, session_key: Optional[str] = None) -> bool:
+     """Unblock the waiter on ``clarify_id``; False if already resolved/expired/unknown."""
+     with _lock:
+         entry = _entries.get(clarify_id)
+-        if entry is None or entry.event.is_set():
++        if entry is None or entry.event.is_set() or (session_key is not None and entry.session_key != session_key):
+             return False
+         entry.response = str(response) if response is not None else ""
+         entry.event.set()
+diff --git a/tools/terminal_tool_background.py b/tools/terminal_tool_background.py
+index 3824a79..1d37cf8 100644
+--- a/tools/terminal_tool_background.py
++++ b/tools/terminal_tool_background.py
+@@ -181,6 +181,16 @@ def spawn_background_process(
+             if is_delegated_child_context():
+                 result_data["notify_on_complete"] = False
+                 result_data["subagent_note"] = _SUBAGENT_NOTIFY_NOTE
++        from gateway.session_context import get_session_env
++        from agent.delegation_context import is_delegated_child_context
++        if get_session_env("HERMES_SESSION_PLATFORM", "") == "api_server" and not is_delegated_child_context():
++            from gateway import tiller_background
++            from hermes_constants import get_hermes_home
++            if tiller_background.register(get_hermes_home(), proc_session.id, get_session_env("HERMES_SESSION_CHAT_ID", "")):
++                result_data.pop("notify_unsupported", None)
++                result_data["completion_delivery"] = "durable_original_conversation"
++                result_data["notify_on_complete"] = True
++                result_data["hint"] = "Tiller tracks this process after the turn ends and files completion or failure in this conversation. Do not resubmit it. Process completion alone does not prove upstream job completion."
+         if watch_patterns:
+             proc_session.watch_patterns = list(watch_patterns)
+             result_data["watch_patterns"] = proc_session.watch_patterns
+diff --git a/tools/url_safety.py b/tools/url_safety.py
+index 539362f..c0ebba2 100644
+--- a/tools/url_safety.py
++++ b/tools/url_safety.py
+@@ -111,7 +111,7 @@ _ALWAYS_BLOCKED_NETWORKS = tuple(ipaddress.ip_network(n) for n in ("169.254.0.0/
+ 
+ # Exact HTTPS hostnames allowed to resolve to private/benchmark-space IPs
+ # (QQ media legitimately resolves to 198.18.0.0/15 behind local proxy infra).
+-_TRUSTED_PRIVATE_IP_HOSTS = frozenset({"multimedia.nt.qq.com.cn"})
++_TRUSTED_PRIVATE_IP_HOSTS = frozenset({"multimedia.nt.qq.com.cn", "hermes.legacy.example.invalid", "hermes.example.invalid"})
+ _MAX_SSRF_CONNECT_IPS = 8
+ 
+ # 100.64.0.0/10 (CGNAT, RFC 6598) is neither is_private nor is_global in

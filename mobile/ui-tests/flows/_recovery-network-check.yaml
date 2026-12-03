@@ -1,0 +1,6 @@
+appId: online.luchik.helm.recovery
+---
+- extendedWaitUntil:
+    visible: "RECOVERY_OK_7294"
+    timeout: 45000
+- assertVisible: "Record voice"

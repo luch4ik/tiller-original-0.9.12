@@ -1,0 +1,11 @@
+[Unit]
+Description=Home controller connection to the current Tiller VPS
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o UserKnownHostsFile=/home/example/.ssh/tiller-vps-known-hosts -o StrictHostKeyChecking=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=2 -i /home/example/.ssh/id_ed25519 -R 127.0.0.1:2223:127.0.0.1:22 root@192.0.2.100
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

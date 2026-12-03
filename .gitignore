@@ -1,0 +1,46 @@
+node_modules/
+dist/
+.env
+*.log
+mobile/ui-tests/out/
+
+# Published native build (10MB binary + its manifest) — an artifact, not source.
+web/public/tiller-native.apk
+web/public/tiller-native.json
+web/public/tiller-native-auto.apk
+web/public/tiller-native-auto.json
+
+# Working artifacts that must never ride along with `git add -A`: captures,
+# generated mockups, extracted third-party apps, kits, scratch copies of other
+# services (one held cloud key ids), on-device QC output.
+artifacts/
+output/
+tmp/
+oneshot-kit-*/
+web/artifacts/
+*.zip
+*.network-response
+docs/design/linear-extraction-*/
+docs/design/**/mockups/
+docs/design/**/*.png
+docs/design/**/*.jpg
+docs/design/**/*.mp4
+docs/ops/__pycache__/
+scripts/__pycache__/
+mobile/MOTION-AUDIT-*.html
+
+# Release signing material. The key file was tracked by mistake (22929b6);
+# it is removed from the index here and must not come back.
+android/keystore/
+
+# Private runtime receipts when TILLER_STATE_DIR is not explicitly configured.
+voice-history/
+
+# Bulk working data that must never ride along with `git add -A` (AUDIT-2026-09-20
+# finding 3): device QC videos, the public iOS build, recovery snapshots, an
+# unreferenced schema dump. mobile/ui-tests/out/, tmp/ and web/artifacts/ are above.
+qa/
+web/public/ios/*.ipa
+docs/recovery-*/
+server/codex-schema/
+mobile/composeApp/libs/auto/*.aar

@@ -1,0 +1,25 @@
+appId: online.luchik.helm
+name: real engine turn on-device + long-press message menu
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "New thread"
+    timeout: 15000
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "Reply with the single word: ready"
+- tapOn: "Send message"
+# the state word — never a string that echoes in the prompt/user bubble
+- extendedWaitUntil:
+    visible: "resolved"
+    timeout: 90000
+- takeScreenshot: out/10-turn-resolved
+- longPressOn: "Reply with the single word: ready"
+- extendedWaitUntil:
+    visible: "Copy text"
+    timeout: 8000
+- assertVisible: "Edit & resend"
+- assertVisible: "Resend now"
+- takeScreenshot: out/10-message-menu
+- back

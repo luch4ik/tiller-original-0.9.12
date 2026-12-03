@@ -1,0 +1,18 @@
+appId: online.luchik.helm.recovery
+---
+- launchApp:
+    stopApp: false
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "/tts synthetic audio QA"
+- tapOn: "Send message"
+- tapOn: "Load audio"
+- extendedWaitUntil:
+    visible: "Play recording"
+    timeout: 15000
+- tapOn: "Play recording"
+- assertVisible: "Playing"
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- assertVisible: "Play recording"

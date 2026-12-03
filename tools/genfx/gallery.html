@@ -1,0 +1,55 @@
+<!doctype html><meta charset="utf-8"><title>Tiller shader catalogue — current programs</title>
+<style>
+html,body{margin:0;background:#000;color:#c3c3c3;font:14px/1.4 system-ui,sans-serif}
+header{padding:18px 24px 6px;color:#929292}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:22px;padding:18px 24px 40px}
+.cell{display:flex;flex-direction:column;gap:8px}
+.cell h3{margin:0;font-weight:500;font-size:14px;color:#e6e6e6}
+.cell p{margin:0;font-size:12px;color:#929292}
+canvas{display:block;border-radius:14px;background:#000;width:100%}
+.orbrow{display:flex;gap:14px;align-items:flex-end}
+.orbrow canvas{width:auto}
+</style>
+<header>Current Tiller programs, live. Each cell is the real GLSL the app ships. Say a cell's name to keep it, or point me at something in the other tabs.</header>
+<div class="grid" id="grid"></div>
+<script>
+const SHADERS = /*__SHADERS__*/;
+const ACC = [0x8d/255, 0xa9/255, 0x9a/255, 1];
+const DP = Math.min(devicePixelRatio || 1, 2);
+function program(gl, src) {
+  const c = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); return sh; };
+  const p = gl.createProgram(); gl.attachShader(p, c(gl.VERTEX_SHADER, `#version 300 es\nin vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`)); gl.attachShader(p, c(gl.FRAGMENT_SHADER, src)); gl.linkProgram(p); gl.useProgram(p);
+  const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+  const l = gl.getAttribLocation(p, 'p'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0);
+  return p;
+}
+const B = { idle:[.78,.34,.03,0, 0,0,0,0, .7,.5], listening:[.80,.30,.012,0, 1,0,0,0, .7,.55], thinking:[.84,.42,0,.045, 0,0,1,0, .75,.42], speaking:[.82,.30,0,.012, 0,1,0,0, .7,.6], connecting:[.70,.34,0,.02, 0,0,0,1, .5,.55] };
+const LEV = { idle:[0,0,0,0,0,0,0,0], listening:[0.6,0,0,0,0,0.5,0.6,0.4], thinking:[0,0,0,0,0,0,0,0], speaking:[0,0.75,0.75,0.65,0.55,0,0,0], connecting:[0,0,0,0,0,0,0,0] };
+function live(name, cssW, cssH, setup) {
+  const cv = document.createElement('canvas'); cv.width = Math.round(cssW*DP); cv.height = Math.round(cssH*DP); cv.style.width = cssW+'px'; cv.style.height = cssH+'px';
+  const gl = cv.getContext('webgl2', {premultipliedAlpha:true, antialias:false});
+  const p = program(gl, SHADERS[name]); const u = n => gl.getUniformLocation(p, n);
+  gl.uniform2f(u('uRes'), cv.width, cv.height); gl.uniform1f(u('uDp'), DP); gl.uniform4f(u('uAccent'), ...ACC);
+  const t0 = performance.now(); let spin = 0, last = t0;
+  (function frame(now){ requestAnimationFrame(frame); const t = (now - t0)/1000; const dt = Math.min(0.05,(now-last)/1000); last = now;
+    gl.uniform1f(u('uTime'), t); if (u('uProg')) gl.uniform1f(u('uProg'), name==='reveal' ? (t % 3)/3 : 0);
+    if (setup) { spin += dt * setup.spinRate; setup.apply(gl, u, spin); }
+    gl.viewport(0,0,cv.width,cv.height); gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLES,0,3); })(t0);
+  return cv;
+}
+function cell(title, note, nodes) { const d = document.createElement('div'); d.className='cell'; d.innerHTML = `<h3>${title}</h3><p>${note}</p>`; nodes.forEach(n => d.appendChild(n)); grid.appendChild(d); }
+const W = 420;
+cell('image — the plate', 'developing photographic plate under silver grain; accent on the emerging contour', [live('image', W, 315)]);
+cell('video — persistence', 'long-exposure light trails, film gate, accent playhead every 7 s', [live('video', W, 236)]);
+cell('music — strings', 'five standing waves, harmonics; fundamental in the accent', [live('music', W, 72)]);
+cell('speech — breath', 'utterance envelope ribbon scrolling right to left', [live('speech', W, 56)]);
+cell('model — lathe', 'latitude/longitude lines accreting on a turning sphere', [live('model', W, 236)]);
+cell('backdrop — the room', 'teal-navy field with the diagonal band (static)', [live('backdrop', W, 300)]);
+const orbs = document.createElement('div'); orbs.className='orbrow';
+for (const st of ['idle','listening','thinking','speaking','connecting']) {
+  const b = B[st], lv = LEV[st];
+  const setup = { spinRate: st==='thinking'?0.55: st==='connecting'?0.9:0.14, apply(gl,u,spin){ gl.uniform1f(u('uCompact'),0); gl.uniform4f(u('uB0'),b[0],b[1],b[2],b[3]); gl.uniform4f(u('uB1'),b[4],b[5],b[6],b[7]); gl.uniform4f(u('uB2'),b[8],b[9],0,spin); gl.uniform4f(u('uLev'),lv[0],lv[1],lv[2],lv[3]); gl.uniform4f(u('uLev2'),lv[4],lv[5],lv[6],lv[7]); } };
+  const wrap = document.createElement('div'); wrap.style.textAlign='center'; wrap.style.fontSize='11px'; wrap.style.color='#929292'; wrap.appendChild(live('orb', 150, 150, setup)); wrap.appendChild(document.createTextNode(st)); orbs.appendChild(wrap);
+}
+cell('orb — dust', 'particle cloud; idle / listening / thinking / speaking / connecting', [orbs]);
+</script>

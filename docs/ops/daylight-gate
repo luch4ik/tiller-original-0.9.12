@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""daylight-gate — decide whether to OFFER turning the lights off because it's daylight.
+
+PROPOSE (exit 0) only when BOTH hold:
+  1. the sun is up (between sunrise and sunset for the configured location), AND
+  2. at least one configured light is on.
+Otherwise SKIP (exit 1). Prints a one-line summary. Sun check runs first (cheap), so
+night-time checks never touch the house.
+
+Usage: daylight-gate [--now HH:MM] [--dry-run]
+  --now HH:MM  forces the time of day, for testing
+  --dry-run    accepted for symmetry with the other home scripts: this gate only reads,
+               so the decision is the same
+
+2026-11-28 (devices lane): light state is one live LAN read through partsbox
+`homectl status --json` (the Tuya cloud CLI has failed with "quota exhausted"
+since 2026-09, so every run ended in "could not read light state"). As before,
+a house that cannot be read at all SKIPs. A single light the LAN cannot read
+right now simply cannot be "on".
+"""
+import json
+import subprocess
+import sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+CONFIG = "/root/.config/luchik/goodbye.json"
+HOMECTL = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "partsbox-lan", "bin/homectl"]
+
+
+def load_config():
+    with open(CONFIG) as f:
+        return json.load(f)
+
+
+def sun_info(cfg, base, tz):
+    """Return (sun_is_up, sunrise, day_sunset) bounding the current daylight period.
+
+    suntime's get_sunrise_time/get_sunset_time return the most recent sunrise/sunset at or
+    before `base` — NOT necessarily the same calendar day. So the sun is up iff the most
+    recent sunrise is newer than the most recent sunset. The sunset that ends today's
+    daylight is fetched by asking for the sunset shortly after the next day's sunrise.
+    """
+    from suntime import Sun
+    sun = Sun(cfg["lat"], cfg["lon"])
+    sr = sun.get_sunrise_time(base).astimezone(tz)            # most recent sunrise <= base
+    ss_prev = sun.get_sunset_time(base).astimezone(tz)        # most recent sunset <= base
+    day_sunset = sun.get_sunset_time(sr + timedelta(hours=24)).astimezone(tz)
+    return sr > ss_prev, sr, day_sunset
+
+
+def lan_read():
+    """`homectl status --json` from partsbox (it prints its JSON even when a device is dark)."""
+    try:
+        p = subprocess.run(HOMECTL + ["status", "--json", "--no-sensors"],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("partsbox homectl timed out")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        detail = (p.stderr or "").strip()[:120] or f"exit {p.returncode}"
+        raise RuntimeError(f"partsbox homectl unreachable ({detail})")
+
+
+def light_states(cfg):
+    """Return list of 'name [code]' strings currently on. Raises if the house cannot be read."""
+    devices = lan_read().get("devices") or {}
+    lights = cfg.get("lights", [])
+    readable = [light for light in lights if (devices.get(light["id"]) or {}).get("state") == "ok"]
+    if lights and not readable:
+        reasons = sorted({(devices.get(light["id"]) or {}).get("state") or "not on the LAN" for light in lights})
+        raise RuntimeError("no light could be read: " + ", ".join(reasons))
+    on = []
+    for light in readable:
+        status = devices[light["id"]].get("status") or {}
+        for code in light.get("codes", []):
+            if status.get(code) is True:
+                on.append(f"{light.get('name', light['id'])} [{code}]")
+    return on
+
+
+def main():
+    cfg = load_config()
+    if not cfg.get("daylight", {}).get("enabled", True):
+        print("SKIP: daylight mode disabled.")
+        return 1
+
+    tz = ZoneInfo(cfg["window"].get("tz", "Asia/Jerusalem"))
+    now_override = None
+    if "--now" in sys.argv:
+        now_override = sys.argv[sys.argv.index("--now") + 1]
+
+    if now_override:
+        h, m = map(int, now_override.split(":"))
+        base = datetime.now(tz).replace(hour=h, minute=m, second=0, microsecond=0)
+        when = f"{now_override} (forced)"
+    else:
+        base = datetime.now(tz)
+        when = base.strftime("%H:%M %Z")
+
+    sun_is_up, sr, ss = sun_info(cfg, base, tz)
+    offset = timedelta(minutes=cfg.get("daylight", {}).get("sun_offset_minutes", 0))
+    if not sun_is_up or not (sr + offset <= base <= ss - offset):
+        print(f"SKIP: {when} — sun is down "
+              f"(sunrise {sr.strftime('%H:%M')}, sunset {ss.strftime('%H:%M')}).")
+        return 1
+
+    try:
+        on = light_states(cfg)
+    except Exception as e:
+        print(f"SKIP: could not read light state ({e}).")
+        return 1
+
+    if not on:
+        print(f"SKIP: {when} — sun up but no lights are on.")
+        return 1
+
+    print(f"PROPOSE: {when} — sun is up (sunset {ss.strftime('%H:%M')}) but lights on: "
+          + ", ".join(on) + ".")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

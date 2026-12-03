@@ -1,0 +1,5 @@
+name: tiller-automations
+version: 1.0.0
+description: Create and manage durable phone automations in this Hermes workspace's Tiller.
+author: luchik
+kind: backend

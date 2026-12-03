@@ -1,0 +1,33 @@
+appId: online.luchik.helm
+name: home sheet hydrates, insights row, scroll
+---
+- launchApp
+- tapOn: "Open threads"
+- tapOn: "Devices"
+# The sheet's title; the live line under it says "live · N devices" (2026-11-28 redesign).
+- extendedWaitUntil:
+    visible: "Home"
+    timeout: 10000
+# The device inventory is longer than one S23 viewport. Waiting cannot make an
+# off-screen row visible, so deliberately bring the approved probe into view.
+# Rows are named by the device (a single switch is one Switch node: "above bed", on/off).
+- scrollUntilVisible:
+    element:
+      text: "above bed"
+    direction: DOWN
+    timeout: 25000
+- assertVisible: "above bed"
+- takeScreenshot: out/02-home-devices
+- scrollUntilVisible:
+    element:
+      text: "insights"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "insights"
+- scrollUntilVisible:
+    element:
+      text: "activity"
+    direction: DOWN
+    timeout: 15000
+- takeScreenshot: out/02-home-activity
+- back

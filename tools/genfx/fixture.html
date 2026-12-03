@@ -1,0 +1,77 @@
+<!doctype html><meta charset="utf-8">
+<style>html,body{margin:0;background:#000;color:#ccc;font:12px monospace}canvas{display:block}</style>
+<canvas id="sheet"></canvas>
+<script>
+const SHADERS = /*__SHADERS__*/;
+const params = new URLSearchParams(location.search);
+const kind = params.get('kind') || 'image';
+const W = +(params.get('w') || 720), H = +(params.get('h') || 405), DP = +(params.get('dp') || 2);
+const times = (params.get('t') || '0,1.3,2.6,4.1,6.0,8.4').split(',').map(Number);
+const accent = (params.get('accent') || '8DA99A');
+const cols = +(params.get('cols') || 3);
+const gl_canvas = document.createElement('canvas'); gl_canvas.width = W; gl_canvas.height = H;
+const gl = gl_canvas.getContext('webgl2', { premultipliedAlpha: true, preserveDrawingBuffer: true, antialias: false });
+window.__log = [];
+function compile(type, src) {
+  const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { throw new Error(gl.getShaderInfoLog(sh) + '\n' + src.split('\n').map((l,i)=>(i+1)+': '+l).join('\n')); }
+  return sh;
+}
+const vs = compile(gl.VERTEX_SHADER, `#version 300 es\nin vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`);
+const fs = compile(gl.FRAGMENT_SHADER, SHADERS[kind]);
+const prog = gl.createProgram(); gl.attachShader(prog, vs); gl.attachShader(prog, fs); gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const u = n => gl.getUniformLocation(prog, n);
+const hex = accent; const ar = parseInt(hex.slice(0,2),16)/255, ag = parseInt(hex.slice(2,4),16)/255, ab = parseInt(hex.slice(4,6),16)/255;
+gl.uniform2f(u('uRes'), W, H); gl.uniform1f(u('uDp'), DP); gl.uniform4f(u('uAccent'), ar, ag, ab, 1);
+if (kind === 'orb') {
+  // Behaviour table copied from dotOrb.ts for the harness only; the app blends these in OrbDrive.
+  const B = {
+    idle: [.78,.34,.03,0, 0,0,0,0, .7,.5], connecting: [.70,.34,0,.02, 0,0,0,1, .5,.55],
+    listening: [.80,.30,.012,0, 1,0,0,0, .7,.55], thinking: [.84,.42,0,.045, 0,0,1,0, .75,.42],
+    working: [.82,.5,0,.05, 0,.5,1,.18, .75,.5], speaking: [.82,.30,0,.012, 0,1,0,0, .7,.6],
+    interrupted: [.76,.30,0,0, .6,0,0,0, .6,.7],
+  };
+  const st = params.get('state') || 'idle';
+  const b = B[st];
+  const lev = (params.get('lev') || '0,0,0,0,0,0,0,0').split(',').map(Number);
+  const spin = +(params.get('spin') || 0.9);
+  const snap = +(params.get('snap') || 0);
+  gl.uniform1f(u('uCompact'), +(params.get('compact') || 0));
+  gl.uniform4f(u('uB0'), b[0], b[1], b[2], b[3]);
+  gl.uniform4f(u('uB1'), b[4], b[5], b[6], b[7]);
+  gl.uniform4f(u('uB2'), b[8], b[9], snap, spin);
+  gl.uniform4f(u('uLev'), lev[0], lev[1], lev[2], lev[3]);
+  gl.uniform4f(u('uLev2'), lev[4], lev[5], lev[6], lev[7]);
+}
+if (kind === 'reveal') {
+  // synthetic "generated picture": soft gradient with a few shapes
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d');
+  const g = x.createLinearGradient(0,0,W,H); g.addColorStop(0,'#5b6d7a'); g.addColorStop(1,'#d8c8a8'); x.fillStyle = g; x.fillRect(0,0,W,H);
+  x.fillStyle = '#222'; x.beginPath(); x.arc(W*0.35,H*0.5,H*0.28,0,7); x.fill();
+  x.fillStyle = '#eee'; x.fillRect(W*0.6,H*0.2,W*0.25,H*0.6);
+  const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.uniform1i(u('content'), 0);
+}
+const sheet = document.getElementById('sheet');
+const rows = Math.ceil(times.length / cols);
+const pad = 12, label = 18;
+sheet.width = cols * (W + pad) + pad; sheet.height = rows * (H + pad + label) + pad;
+const ctx = sheet.getContext('2d'); ctx.fillStyle = '#000'; ctx.fillRect(0,0,sheet.width,sheet.height);
+gl.viewport(0,0,W,H);
+times.forEach((t, i) => {
+  if (kind === 'reveal') gl.uniform1f(u('uProg'), t); else { gl.uniform1f(u('uTime'), t); gl.uniform1f(u('uProg'), kind === 'backdrop' ? 1 : 0); }  // backdrop: uProg is presence
+  gl.clearColor(0,0,0,0); gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const cx = pad + (i % cols) * (W + pad), cy = pad + Math.floor(i / cols) * (H + pad + label);
+  ctx.fillStyle = '#777'; ctx.font = '12px monospace'; ctx.fillText(`${kind}  ${kind==='reveal'?'prog':'t'}=${t}`, cx, cy + 12);
+  ctx.drawImage(gl_canvas, cx, cy + label);
+});
+window.__done = true;
+</script>

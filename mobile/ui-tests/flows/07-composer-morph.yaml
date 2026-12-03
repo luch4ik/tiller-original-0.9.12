@@ -1,0 +1,24 @@
+appId: online.luchik.helm
+name: composer action circle morphs mic -> send -> mic
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "New thread"
+    timeout: 15000
+- tapOn: "New thread"
+- extendedWaitUntil:
+    visible: "Record voice"
+    timeout: 8000
+- tapOn: "Message"
+- inputText: "animation probe"
+- extendedWaitUntil:
+    visible: "Send message"
+    timeout: 5000
+- takeScreenshot: out/07-composer-send
+- eraseText
+- extendedWaitUntil:
+    visible: "Record voice"
+    timeout: 5000
+- hideKeyboard
+- takeScreenshot: out/07-composer-mic

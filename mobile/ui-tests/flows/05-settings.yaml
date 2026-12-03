@@ -1,0 +1,125 @@
+appId: online.luchik.helm
+name: settings sheet — agent, voice, calls, appearance, data, helm
+---
+# 2026-09-20 redesign (round 2, "monoglow layout"): one flat list, six groups in this order,
+# group words lowercase mono, one line per row (label · value · chevron/switch).
+- launchApp
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 8000
+- extendedWaitUntil:
+    visible: "agent"
+    timeout: 8000
+- assertVisible: "agent"
+- assertVisible:
+    text: "Hermes · .*"
+- assertVisible:
+    text: "Permissions"
+- assertNotVisible:
+    text: "Working folder · .*"
+- assertVisible: "Thinking effort"
+- scrollUntilVisible:
+    element:
+      text: "Expand agent work"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Expand agent work"
+# Exercise the persisted disclosure default and restore exactly what was
+# present at test start by toggling it twice.
+- tapOn: "Expand agent work"
+- tapOn: "Expand agent work"
+- assertVisible: "Plain-language activity"
+- assertVisible: "Show laptop sessions"
+- takeScreenshot: out/05-settings-agent
+- scrollUntilVisible:
+    element:
+      text: "voice"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "voice"
+- scrollUntilVisible:
+    element:
+      text: "Spoken language"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Voice model"
+- assertVisible: "Spoken language"
+- scrollUntilVisible:
+    element:
+      text: "calls"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "calls"
+- scrollUntilVisible:
+    element:
+      text: "Reflection preset"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    text: "Transcription"
+- assertVisible:
+    text: "Reflection preset"
+# There are four server-owned reflection presets. Exercise the tap-cycle and
+# return to the initial selection so the test does not alter operator state.
+- tapOn:
+    text: "Reflection preset"
+- tapOn:
+    text: "Reflection preset"
+- tapOn:
+    text: "Reflection preset"
+- tapOn:
+    text: "Reflection preset"
+- scrollUntilVisible:
+    element:
+      text: "Run digest now"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Daily digest"
+- assertVisible: "Digest time"
+- assertVisible: "Include SMS"
+- takeScreenshot: out/05-settings-calls
+- scrollUntilVisible:
+    element:
+      text: "appearance"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "appearance"
+- scrollUntilVisible:
+    element:
+      text: "Language"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Accent"
+- assertVisible: "Motion & effects"
+- assertVisible: "Language"
+- scrollUntilVisible:
+    element:
+      text: "data & privacy"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "data & privacy"
+- scrollUntilVisible:
+    element:
+      text: "Personal data & diagnostics"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Personal data & diagnostics"
+- scrollUntilVisible:
+    element:
+      text: "helm"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "helm"
+- scrollUntilVisible:
+    element:
+      text: "Forget this helm"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Host"
+- assertVisible: "Context used"
+- assertVisible: "tokens"
+- assertVisible: "Check for updates"
+- assertVisible: "Forget this helm"
+- takeScreenshot: out/05-settings-helm
+- back

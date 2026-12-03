@@ -1,0 +1,41 @@
+appId: online.luchik.helm
+name: model routes — coherent agents, Codex, and exact proxy catalog
+---
+- launchApp
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 8000
+- scrollUntilVisible:
+    element:
+      text: "Hermes · .*"
+    direction: DOWN
+    timeout: 15000
+- tapOn:
+    text: "Hermes · .*"
+- extendedWaitUntil:
+    visible: "Model"
+    timeout: 12000
+- assertVisible: "Selected model"
+# Not pinned to a model id: the hermes route is config-driven
+# (TILLER_HERMES_MODEL), so pinning makes every model change a red flow.
+- assertVisible: "Hermes · .*"
+- tapOn: "Coding agents"
+- scrollUntilVisible:
+    element:
+      text: "Choose a Codex model"
+    direction: DOWN
+    timeout: 15000
+- assertVisible: "Choose a Codex model"
+- scrollUntilVisible:
+    element:
+      text: "Advanced models"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Advanced models"
+- assertVisible: "Ping all models.*"
+- takeScreenshot: out/05-model-routes
+- back
+- extendedWaitUntil:
+    visible: "Message"
+    timeout: 8000

@@ -1,0 +1,40 @@
+{
+  "name": "Tiller",
+  "identifier": "online.luchik.tiller.source",
+  "sourceURL": "https://tiller.example.invalid/ios/source.json",
+  "apps": [
+    {
+      "name": "Tiller",
+      "bundleIdentifier": "online.luchik.helm",
+      "developerName": "Luchik",
+      "localizedDescription": "Private Hermes chat and foreground voice assistant.",
+      "iconURL": "https://tiller.example.invalid/ios/icon.png",
+      "versions": [
+        {
+          "version": "0.9.2",
+          "buildVersion": "16",
+          "date": "2026-10-04T13:53:35.332190+00:00",
+          "downloadURL": "https://tiller.example.invalid/ios/Tiller-0.9.2-16.ipa",
+          "size": 16845698,
+          "sha256": "c80d65b92f91e618cd7c0d10a38d3d435bef6440e35233fd032edaf502badc22",
+          "minOSVersion": "16.0",
+          "localizedDescription": "Voice conversation, multilingual speech, music recognition, and assistant shortcuts. Device QA pending."
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": [
+          {
+            "name": "Camera",
+            "usageDescription": "Take a photo to attach to your message when you choose Camera."
+          },
+          {
+            "name": "Microphone",
+            "usageDescription": "Record when you start voice or music recognition. Voice mode sends speech after a pause; music recognition sends a ten-second clip for a song match. Mute or leave the screen to stop."
+          }
+        ]
+      }
+    }
+  ],
+  "news": []
+}

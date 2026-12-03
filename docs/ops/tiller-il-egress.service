@@ -1,0 +1,13 @@
+[Unit]
+Description=Tiller Israeli egress for the private web reader (CONNECT-only, public 80/443)
+
+[Service]
+ExecStart=/usr/bin/python3 %h/tiller/docs/ops/il-egress-proxy.py
+Restart=always
+RestartSec=5
+Slice=tiller.slice
+NoNewPrivileges=yes
+MemoryMax=128M
+
+[Install]
+WantedBy=default.target

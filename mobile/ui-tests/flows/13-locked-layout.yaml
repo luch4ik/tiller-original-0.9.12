@@ -1,0 +1,44 @@
+appId: online.luchik.helm
+name: locked layout — start, drawer, settings
+---
+- launchApp
+- extendedWaitUntil:
+    visible: "New thread"
+    timeout: 15000
+- tapOn: "New thread"
+- extendedWaitUntil:
+    visible: "What would you like to do?"
+    timeout: 8000
+- assertVisible: "Message"
+- takeScreenshot: out/13-start
+- tapOn: "Open threads"
+- extendedWaitUntil:
+    visible: "Search threads + Claude history"
+    timeout: 8000
+- assertVisible: "Settings"
+- takeScreenshot: out/13-drawer
+- runFlow:
+    when:
+      visible: "Toggle live session list"
+    commands:
+      - tapOn: "Toggle live session list"
+      - scrollUntilVisible:
+          element:
+            text: "fewer sessions"
+          direction: DOWN
+          timeout: 15000
+      - tapOn: "Toggle live session list"
+- tapOn: "Settings"
+- extendedWaitUntil:
+    visible: "Settings"
+    timeout: 8000
+- scrollUntilVisible:
+    element:
+      text: "Hermes · .*"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    text: "Hermes · .*"
+- takeScreenshot: out/13-settings
+- back
+- assertVisible: "What would you like to do?"

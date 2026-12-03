@@ -1,0 +1,32 @@
+appId: online.luchik.helm
+name: calls sheet, permission grant, recordings list
+---
+- launchApp
+- tapOn: "Open threads"
+- tapOn: "recordings · reflections · memory"
+- extendedWaitUntil:
+    visible: "Recordings"
+    timeout: 10000
+- runFlow:
+    when:
+      visible: "Allow"
+    commands:
+      - tapOn: "Allow"
+      - back
+      - tapOn: "Open threads"
+      - tapOn: "recordings · reflections · memory"
+      - extendedWaitUntil:
+          visible: "Recordings"
+          timeout: 10000
+- assertVisible: "Analyze all existing calls"
+- runFlow:
+    when:
+      visible: ".*[1-9][0-9]* pending.*"
+    commands:
+      - tapOn: "Analyze all existing calls"
+      - assertVisible: "I have permission · Analyze"
+      - tapOn: "Cancel"
+      - assertNotVisible: "I have permission · Analyze"
+- tapOn: "Reflections"
+- takeScreenshot: out/04-calls
+- back

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The action trampoline draws nothing and finishes in onCreate (required by NoDisplay). -->
+    <style name="Theme.Tiller.Action" parent="@android:style/Theme.NoDisplay" />
+    <!-- The legacy shortcut picker shows only its dialog over the calling app. -->
+    <style name="Theme.Tiller.ActionPicker" parent="@android:style/Theme.Translucent.NoTitleBar" />
+</resources>

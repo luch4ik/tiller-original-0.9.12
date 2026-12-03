@@ -1,0 +1,21 @@
+appId: online.luchik.helm
+name: photo picker opens and cancels without uploading personal media
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "New thread"
+    timeout: 15000
+- tapOn: "New thread"
+- tapOn: "Add attachment"
+- tapOn: "Select multiple photos"
+- extendedWaitUntil:
+    notVisible: "Message"
+    timeout: 8000
+- takeScreenshot: out/11-photo-picker
+- back
+- extendedWaitUntil:
+    visible: "Message"
+    timeout: 8000
+- assertVisible: "Record voice"
+- takeScreenshot: out/11-photo-cancelled

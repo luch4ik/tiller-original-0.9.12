@@ -1,0 +1,20 @@
+--- a/tvctl_local.py
++++ b/tvctl_local.py
+@@ -372,6 +372,17 @@
+ 
+ 
+ def main():
++    global HOST
++    # Tiller pinned identity resolver: never trust a cached TV address.
++    import importlib.util
++    _spec = importlib.util.spec_from_file_location("tiller_pinned_tv", os.path.expanduser("~/bin/tiller-tv.py"))
++    _tv = importlib.util.module_from_spec(_spec)
++    _spec.loader.exec_module(_tv)
++    if len(sys.argv) > 1 and sys.argv[1] not in ("-h", "--help", "help"):
++        try:
++            HOST = _tv.SamsungTv().resolve()[0]
++        except _tv.TvError:
++            die("Pinned TV is offline or not discoverable; no command sent", 3)
+     args = sys.argv[1:]
+     if not args or args[0] in ("-h", "--help", "help"):
+         print(__doc__)

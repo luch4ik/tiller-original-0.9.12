@@ -1,0 +1,12 @@
+appId: online.luchik.helm.recovery
+---
+- launchApp:
+    stopApp: false
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "Lost acknowledgement synthetic 7294"
+- tapOn: "Send message"
+- extendedWaitUntil:
+    visible: "RECOVERY_OK_7294"
+    timeout: 15000
+- assertVisible: "Record voice"

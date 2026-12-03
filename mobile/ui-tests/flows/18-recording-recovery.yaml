@@ -1,0 +1,20 @@
+appId: online.luchik.helm
+name: recording cancellation and background interruption (no audio uploaded)
+---
+- launchApp:
+    stopApp: false
+- tapOn: "New thread"
+- tapOn: "Record voice"
+- assertVisible: "Transcribe recording"
+- tapOn: "Cancel recording|Отменить запись"
+- assertVisible: "Record voice"
+- assertNotVisible: "Transcribe recording"
+- tapOn: "Record voice"
+- assertVisible: "Transcribe recording"
+- pressKey: Home
+# A force-stop here would not test lifecycle interruption.
+- launchApp:
+    stopApp: false
+- assertVisible: "Record voice"
+- assertVisible: "Recording cancelled.*|Запись отменена.*"
+- assertNotVisible: "Transcribe recording"

@@ -1,0 +1,12 @@
+[Unit]
+Description=Tiller regression-gated shared web/server updates (no native builds)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/tiller
+Environment=PATH=/home/example/bin:/home/example/.local/bin:/usr/local/bin:/usr/bin
+ExecStart=/usr/bin/flock -n %h/.local/state/tiller-deploy/lock /usr/bin/node %h/tiller/scripts/autodeploy-shared.mjs
+TimeoutStartSec=30min
+Nice=10
+

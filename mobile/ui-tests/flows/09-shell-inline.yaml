@@ -1,0 +1,34 @@
+appId: online.luchik.helm
+name: inline shell turn + keyboard dismissal (threadless, engine-free)
+---
+- launchApp:
+    stopApp: true
+- extendedWaitUntil:
+    visible: "New thread"
+    timeout: 15000
+- tapOn: "New thread"
+# the output token is COMPUTED so no command echo can ever satisfy the
+# wait — "proof-42" appears only once the shell actually ran
+- tapOn: "Message"
+- inputText: "!echo proof-$((40+2))"
+- tapOn: "Send message"
+# The software keyboard exposes its action key as exactly "Send". It must
+# disappear when either send path submits the composer.
+- extendedWaitUntil:
+    notVisible: "Send"
+    timeout: 5000
+- extendedWaitUntil:
+    visible: "Completed"
+    timeout: 25000
+- assertVisible: ".*exit 0"
+# Work detail is intentionally collapsed by default. Expand this one command
+# to prove both the saved disclosure behavior and its terminal output.
+- runFlow:
+    when:
+      notVisible: "proof-42"
+    commands:
+      - tapOn: "Completed"
+- extendedWaitUntil:
+    visible: "proof-42"
+    timeout: 15000
+- takeScreenshot: out/09-shell-output

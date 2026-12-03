@@ -1,0 +1,12 @@
+appId: online.luchik.helm
+name: camera attachment opens and cancels safely
+---
+- launchApp:
+    stopApp: true
+- tapOn: "Add attachment|Добавить вложение"
+- assertVisible: "Select multiple photos|Выбрать несколько фото"
+- assertVisible: "Select multiple files|Выбрать несколько файлов"
+- tapOn: "Camera|Камера"
+- assertNotVisible: "Add to your message|Добавить к сообщению"
+- back
+- assertVisible: "Add attachment|Добавить вложение"

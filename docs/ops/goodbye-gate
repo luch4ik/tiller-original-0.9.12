@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""goodbye-gate — decide whether to OFFER goodbye mode.
+
+PROPOSE (exit 0) only when BOTH hold:
+  1. current time (configured tz, default Asia/Jerusalem) is inside the window
+     (default 22:00-10:00, may cross midnight), AND
+  2. at least one configured light is on, OR the TV is on, OR the TV state is unknown.
+Otherwise SKIP (exit 1). Prints a one-line human summary of what is still on.
+
+Usage: goodbye-gate [--now HH:MM] [--no-window] [--dry-run]
+  --now HH:MM  forces the time (for testing)
+  --no-window  skip the time-window check (used by geofence departure: offer whenever
+               something is still on, regardless of the hour)
+  --dry-run    same decision, without the occupancy annotation (never switches anything
+               either way; this gate only reads)
+
+2026-11-28 (devices lane): light state is one live LAN read through partsbox
+`homectl status --json` (the Tuya cloud CLI has failed with "quota exhausted"
+since 2026-09, so every run fell into "could not read light state"). A light
+the LAN cannot read right now counts as unknown, which offers, like an unknown
+TV.
+"""
+import json
+import subprocess
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+CONFIG = "/root/.config/luchik/goodbye.json"
+HOMECTL = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "partsbox-lan", "bin/homectl"]
+TVCTL = "/usr/local/bin/tvctl"
+
+
+def load_config():
+    with open(CONFIG) as f:
+        return json.load(f)
+
+
+def parse_hhmm(s):
+    h, m = s.split(":")
+    return int(h) * 60 + int(m)
+
+
+def in_window(now_min, start_min, end_min):
+    if start_min <= end_min:
+        return start_min <= now_min < end_min
+    return now_min >= start_min or now_min < end_min  # crosses midnight
+
+
+def lan_read():
+    """`homectl status --json` from partsbox (it prints its JSON even when a device is dark)."""
+    try:
+        p = subprocess.run(HOMECTL + ["status", "--json", "--no-sensors"],
+                           capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("partsbox homectl timed out")
+    try:
+        return json.loads(p.stdout)
+    except ValueError:
+        detail = (p.stderr or "").strip()[:120] or f"exit {p.returncode}"
+        raise RuntimeError(f"partsbox homectl unreachable ({detail})")
+
+
+def light_states(cfg):
+    """(on, unknown): 'name [code]' strings on, and lights the LAN could not read.
+    Raises if the house cannot be read at all."""
+    devices = lan_read().get("devices") or {}
+    on, unknown = [], []
+    lights = cfg.get("lights", [])
+    for light in lights:
+        name = light.get("name", light["id"])
+        row = devices.get(light["id"]) or {}
+        if row.get("state") != "ok":
+            unknown.append(f"{name} ({row.get('state') or 'not on the LAN'})")
+            continue
+        status = row.get("status") or {}
+        for code in light.get("codes", []):
+            if status.get(code) is True:
+                on.append(f"{name} [{code}]")
+    if lights and len(unknown) == len(lights):
+        raise RuntimeError("no light could be read: " + ", ".join(unknown))
+    return on, unknown
+
+
+def occupancy_note():
+    """One clause of occupancy evidence for the offer text; never blocks the gate."""
+    try:
+        p = subprocess.run(["/usr/local/bin/home-occupancy", "--quiet"],
+                           capture_output=True, text=True, timeout=90)
+        line = (p.stdout or "").strip().splitlines()
+        return f" [{line[-1][:180]}]" if line else ""
+    except Exception:
+        return ""
+
+
+def tv_state():
+    """Return 'on', 'off', or 'unknown'."""
+    try:
+        p = subprocess.run([TVCTL, "status"], capture_output=True, text=True, timeout=60)
+        if p.returncode != 0:
+            return "unknown"
+        data = json.loads(p.stdout)
+        if data.get("ok"):
+            return "on" if data.get("power") == "on" else "off"
+        return "unknown"
+    except Exception:
+        return "unknown"
+
+
+def main():
+    cfg = load_config()
+    dry = "--dry-run" in sys.argv
+    note = (lambda: " [dry-run: occupancy not checked]") if dry else occupancy_note
+    now_override = None
+    if "--now" in sys.argv:
+        now_override = sys.argv[sys.argv.index("--now") + 1]
+
+    start_min = parse_hhmm(cfg["window"]["start"])
+    end_min = parse_hhmm(cfg["window"]["end"])
+    tz_name = cfg["window"].get("tz", "Asia/Jerusalem")
+
+    if now_override:
+        now_min = parse_hhmm(now_override)
+        when = f"{now_override} {tz_name} (forced)"
+    else:
+        now = datetime.now(ZoneInfo(tz_name))
+        now_min = now.hour * 60 + now.minute
+        when = now.strftime("%H:%M %Z")
+
+    if "--no-window" not in sys.argv and not in_window(now_min, start_min, end_min):
+        print(f"SKIP: {when} outside goodbye window "
+              f"({cfg['window']['start']}-{cfg['window']['end']}).")
+        return 1
+
+    state_err = None
+    try:
+        on, unknown = light_states(cfg)
+    except Exception as exc:  # `as e` dies at the except block's end (PEP 3110)
+        on, unknown = [], []
+        state_err = str(exc)
+    tv = tv_state()
+
+    if state_err is not None:
+        print(f"PROPOSE: {when} — could not read light state ({state_err}); "
+              f"offering to be safe (TV {tv}).{note()}")
+        return 0
+
+    if not on and not unknown and tv not in ("on", "unknown"):
+        print(f"SKIP: {when} — nothing is on (all lights off, TV {tv}).")
+        return 1
+
+    bits = []
+    if on:
+        bits.append("lights on: " + ", ".join(on))
+    if unknown:
+        bits.append("light state unknown: " + ", ".join(unknown))
+    if tv == "on":
+        bits.append("TV on")
+    elif tv == "unknown":
+        bits.append("TV state unknown")
+    print(f"PROPOSE: {when} — " + "; ".join(bits) + "." + note())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

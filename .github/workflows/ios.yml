@@ -1,0 +1,47 @@
+name: Native iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install build tools
+        run: |
+          brew install xcodegen
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Build unsigned native app
+        run: bash mobile/iosApp/build-unsigned.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tiller-unsigned-ipa
+          path: |
+            mobile/iosApp/build/export/Tiller-unsigned.ipa
+            mobile/iosApp/build/export/Tiller-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve Xcode diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-diagnostics
+          path: mobile/iosApp/build/build.log
+          retention-days: 3

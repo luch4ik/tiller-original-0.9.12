@@ -1,0 +1,38 @@
+appId: online.luchik.helm
+name: ACT above-bed lamp toggle on then off (real device, restored)
+---
+- launchApp
+- tapOn: "Open threads"
+- tapOn: "Devices"
+# Keep the real-device canary narrowly scoped: find the exact off-state switch,
+# toggle once on and once off, and leave the lamp in its original state.
+# Since 2026-11-28 the row itself is the switch (Role.Switch + toggleable state),
+# so the selector is its name plus `checked` — re-validate on the device before relying on it.
+- scrollUntilVisible:
+    element:
+      text: "above bed"
+      checked: false
+    direction: DOWN
+    timeout: 25000
+- assertVisible:
+    text: "above bed"
+    checked: false
+- tapOn:
+    text: "above bed"
+    checked: false
+- extendedWaitUntil:
+    visible:
+      text: "above bed"
+      checked: true
+    timeout: 45000
+- takeScreenshot: out/03-lamp-on
+- tapOn:
+    text: "above bed"
+    checked: true
+- extendedWaitUntil:
+    visible:
+      text: "above bed"
+      checked: false
+    timeout: 45000
+- takeScreenshot: out/03-lamp-off
+- back

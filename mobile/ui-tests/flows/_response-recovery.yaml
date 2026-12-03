@@ -1,0 +1,18 @@
+appId: online.luchik.helm
+name: opt-in live synthetic reply survives background and resume
+# Sends one synthetic prompt to the selected model. Run explicitly with Maestro;
+# the general UI matrix excludes underscore-prefixed live helpers.
+---
+- launchApp:
+    stopApp: false
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "Synthetic recovery QA. Do not use tools or save memory. Join RECOVERY and 7294 with an underscore and reply only with that joined token."
+- tapOn: "Send message"
+- pressKey: Home
+- launchApp:
+    stopApp: false
+- extendedWaitUntil:
+    visible: "RECOVERY_7294"
+    timeout: 90000
+- assertVisible: "Record voice"

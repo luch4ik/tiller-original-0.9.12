@@ -1,0 +1,19 @@
+/* The receipt row shares the plain-activity row's grammar (see .activity in styles.css). */
+.receipt { min-width: 0; }
+.receipt__row {
+  display: flex; align-items: center; gap: 8px;
+  width: 100%; min-height: 40px; padding: 6px 0;
+  border: 0; background: none; color: inherit; text-align: start; cursor: pointer; font: inherit;
+}
+.receipt__glyph { flex: none; width: 16px; text-align: center; font-size: 12px; color: var(--text-ghost); }
+.receipt[data-state='failed'] .receipt__glyph { color: var(--bad); }
+.receipt[data-state='interrupted'] .receipt__glyph { color: var(--warn); }
+.receipt__title { flex: 1; min-width: 0; font-size: 13px; line-height: 1.4; color: var(--text-faint); unicode-bidi: plaintext; overflow-wrap: anywhere; }
+.receipt[data-state='failed'] .receipt__title { color: var(--text); }
+.receipt__chevron { display: inline-block; margin-inline-start: 6px; color: var(--text-ghost); transition: transform 160ms var(--ease); }
+.receipt__row[aria-expanded='true'] .receipt__chevron { transform: rotate(90deg); }
+.receipt__note { margin: 0 0 6px 24px; font-size: 13px; line-height: 1.5; color: var(--text-faint); }
+.receipt__details { margin: 6px 0 4px 24px; font-size: 12px; color: var(--text-faint); }
+.receipt__details code { display: block; color: var(--text-ghost); overflow-wrap: anywhere; }
+.receipt__details pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; font-size: 12px; line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) { .receipt__chevron { transition: none; } }

@@ -1,0 +1,27 @@
+appId: online.luchik.helm
+name: motion setting changes live and returns to its initial state
+---
+- launchApp:
+    stopApp: true
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element:
+      text: "Motion & effects"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Motion & effects"
+- takeScreenshot: out/12-motion-toggled
+- back
+- tapOn: "Open threads"
+- assertVisible: "Close navigation menu"
+- back
+- assertVisible: "Message"
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element:
+      text: "Motion & effects"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Motion & effects"
+- takeScreenshot: out/12-motion-restored
+- back

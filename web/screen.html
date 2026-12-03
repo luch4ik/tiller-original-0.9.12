@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="referrer" content="no-referrer" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500&family=JetBrains+Mono:wght@400;500&display=swap" />
+    <title>Laptop screen · Tiller</title>
+  </head>
+  <body>
+    <header class="bar">
+      <button type="button" id="close" class="glyph" aria-label="Close">✕</button>
+      <span class="title">Laptop screen</span>
+      <span id="status" class="status" data-state="connecting">connecting</span>
+      <span class="spacer"></span>
+      <button type="button" id="keyboard" class="action" aria-pressed="false">Keys</button>
+      <button type="button" id="viewonly" class="action" aria-pressed="false">View only</button>
+    </header>
+    <main id="screen" aria-label="Laptop screen"></main>
+    <p id="note" class="note" hidden></p>
+    <textarea id="keys" class="keys" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false" aria-label="Type on the laptop"></textarea>
+    <script type="module" src="/src/screen/main.ts"></script>
+  </body>
+</html>

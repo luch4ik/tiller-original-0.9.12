@@ -1,0 +1,8 @@
+appId: online.luchik.helm.recovery
+---
+- launchApp:
+    stopApp: false
+- tapOn: "New thread"
+- tapOn: "Message"
+- inputText: "Network recovery synthetic 7294"
+- tapOn: "Send message"

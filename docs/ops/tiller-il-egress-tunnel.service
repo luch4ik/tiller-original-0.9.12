@@ -1,0 +1,13 @@
+[Unit]
+Description=Tiller Israeli egress: VPS 127.0.0.1:18118 -> laptop il-egress-proxy
+After=network-online.target tiller-il-egress.service
+Wants=tiller-il-egress.service
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ControlMaster=no -o ControlPath=none -o ExitOnForwardFailure=yes -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -R 127.0.0.1:18118:127.0.0.1:18118 example-vps-secondary
+Restart=always
+RestartSec=10
+Slice=tiller.slice
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,195 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Call-recording browser: list Recordings/Call without a picker. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+
+    <!-- Away-mode alerts: one held SSE stream raising real notifications. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Daily digest, opt-in: the day's SMS ride along with the calls, and
+         contact names replace bare numbers. Both requested at runtime from the
+         "Include SMS" switch, never at install. -->
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
+    <application
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:usesCleartextTraffic="${tillerCleartext}"
+        android:label="${tillerLabel}"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@style/Theme.Tiller"
+        android:enableOnBackInvokedCallback="true"
+        android:supportsRtl="true">
+        <service android:name=".AutomationLocationService" android:exported="false" android:foregroundServiceType="location" />
+        <receiver android:name=".AutomationBluetoothReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+            </intent-filter>
+        </receiver>
+        <service android:name=".ContextNotifications" android:exported="true"
+            android:label="Tiller notification counts" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+        </service>
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.camera"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/camera_paths" />
+        </provider>
+        <!-- configChanges covers a display move too: Android Auto starts the parked app on the
+             car's display and moves the task back when the phone takes it, and each move changes
+             density, size and layout. Compose re-reads all of them; recreating the activity
+             instead dropped the session to "Restoring connection…" and lost open sheets,
+             recordings and the drawer on every hop. -->
+        <activity
+            android:name=".MainActivity"
+            android:launchMode="singleTop"
+            android:exported="true"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tiller" android:host="voice" />
+                <data android:scheme="tiller" android:host="music" />
+                <data android:scheme="tiller" android:host="assistant" />
+                <data android:scheme="tiller" android:host="home" />
+                <data android:scheme="tiller" android:host="gate" />
+                <data android:scheme="tiller" android:host="curtains" />
+                <data android:scheme="tiller" android:host="ac" />
+            </intent-filter>
+        </activity>
+
+        <!-- Automatable actions (actions/). ActionActivity is the windowless target of the action
+             shortcuts Samsung Modes and Routines lists; exported because Routines may start the
+             intent itself, so it runs nothing without this install's shortcut secret or the action
+             key. CreateShortcutActivity is the legacy picker Tasker and MacroDroid can use; the
+             broadcast receiver is authorized by the action key; plus two Quick Settings tiles. -->
+        <activity
+            android:name=".actions.ActionActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tiller.Action">
+            <intent-filter>
+                <action android:name="online.luchik.helm.action.RUN" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="tiller-action" android:host="run" />
+            </intent-filter>
+        </activity>
+        <activity
+            android:name=".actions.CreateShortcutActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="Tiller action"
+            android:icon="@drawable/ic_action_routine"
+            android:theme="@style/Theme.Tiller.ActionPicker">
+            <intent-filter>
+                <action android:name="android.intent.action.CREATE_SHORTCUT" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".actions.ActionTaskerReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="online.luchik.helm.action.RUN_ACTION" />
+            </intent-filter>
+        </receiver>
+        <service
+            android:name=".actions.GateTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_gate"
+            android:label="@string/tile_gate"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+        <service
+            android:name=".actions.LightsTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_lights_off"
+            android:label="@string/tile_lights"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+        </service>
+
+        <activity android:name=".assistant.WakeSetupActivity" android:exported="false" />
+        <activity android:name=".assistant.RealtimeActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden|uiMode" />
+        <service android:name=".assistant.RealtimeService" android:exported="false"
+            android:foregroundServiceType="microphone" />
+        <service android:name=".assistant.WakeService" android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- Away-mode listener: holds the helm SSE socket while the app is backgrounded. Not a
+             data sync: Android 15 caps dataSync at 6 h/day and the cap demoted the service, which
+             then crashed the app on the next resume (2026-09-20). specialUse has no daily cap. -->
+        <service
+            android:name=".notify.AwayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the authenticated helm event stream open so home and agent alerts arrive while the app is in the background" />
+        </service>
+
+        <!-- WorkManager's own foreground service, given the type the daily
+             digest worker promotes itself with (merged into the library's
+             declaration). -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
+        <receiver
+            android:name=".notify.ActionReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notify.BootReceiver"
+            android:exported="true"
+            android:enabled="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <!-- An app update kills the service; bring it back without
+                     waiting for the user to open the app. -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

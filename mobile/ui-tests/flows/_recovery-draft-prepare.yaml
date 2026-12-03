@@ -1,0 +1,7 @@
+appId: online.luchik.helm.recovery
+---
+- launchApp:
+    stopApp: false
+- tapOn: "Message"
+- inputText: "PROCESS DEATH DRAFT 8294"
+- pressKey: Home

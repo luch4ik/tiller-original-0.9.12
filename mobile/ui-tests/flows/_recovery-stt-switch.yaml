@@ -1,0 +1,12 @@
+appId: online.luchik.helm.recovery
+---
+- launchApp:
+    stopApp: false
+- tapOn: "New thread"
+- tapOn: "Record voice"
+- assertVisible: "Transcribe recording"
+- assertVisible: "Recording.*"
+- tapOn: "Transcribe recording"
+- tapOn: "New thread"
+- assertVisible: "Record voice"
+- assertNotVisible: "Synthetic voice draft 7294"

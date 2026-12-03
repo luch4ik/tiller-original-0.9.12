@@ -1,0 +1,20 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {workspaceCapabilities} from './capabilities.js';
+test('private UI permissions never inherit owner operations', () => {
+  const privateCaps = workspaceCapabilities({TILLER_ISOLATED_CHAT:'1'});
+  for (const k of ['owner','coding','devices','gates'] as const) assert.equal(privateCaps[k],false,k);
+  assert.equal(privateCaps.generation,true);
+  assert.equal(privateCaps.shell,true);
+  assert.equal(privateCaps.calls,true);
+  assert.equal(privateCaps.notifications,true);
+  assert.equal(privateCaps.speechOutput,true);
+  assert.equal(privateCaps.defaultModel,true);
+  assert.equal(privateCaps.rename,true);
+  assert.equal(privateCaps.uploads,true);
+  assert.equal(workspaceCapabilities({TILLER_ISOLATED_CHAT:'1',TILLER_ISOLATED_DEVICES:'1'}).devices,true);
+  assert.equal(workspaceCapabilities({TILLER_ISOLATED_CHAT:'1',TILLER_ISOLATED_DEVICES:'1'}).gates,false);
+  assert.equal(workspaceCapabilities({TILLER_ISOLATED_CHAT:'1',TILLER_ISOLATED_GATES:'1'}).gates,true);
+  assert.equal(workspaceCapabilities({}).gates,true);
+  assert.equal(workspaceCapabilities({}).owner,true);
+});

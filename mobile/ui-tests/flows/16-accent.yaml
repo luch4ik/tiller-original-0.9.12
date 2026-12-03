@@ -1,0 +1,57 @@
+appId: online.luchik.helm
+name: accent selection and persistence
+---
+- launchApp
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element:
+      text: "Accent|Акцент"
+    direction: DOWN
+    timeout: 15000
+# One line "Accent · <name> ›"; the swatches unfold under it.
+- tapOn: "Accent|Акцент"
+- scrollUntilVisible:
+    element:
+      text: "Cyan|Бирюзовый"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Blue|Голубой"
+- assertVisible:
+    containsChild:
+      text: "Blue|Голубой"
+    checked: true
+- tapOn: "Violet|Сиреневый"
+- tapOn: "Rose|Розовый"
+- assertVisible:
+    containsChild:
+      text: "Rose|Розовый"
+    checked: true
+- takeScreenshot: out/16-accent-rose
+- tapOn: "Amber|Янтарный"
+- tapOn: "Cyan|Бирюзовый"
+- tapOn: "Violet|Сиреневый"
+- stopApp
+- launchApp
+- tapOn: "Settings"
+- scrollUntilVisible:
+    element:
+      text: "Accent|Акцент"
+    direction: DOWN
+    timeout: 15000
+- tapOn: "Accent|Акцент"
+- scrollUntilVisible:
+    element:
+      text: "Violet|Сиреневый"
+    direction: DOWN
+    timeout: 15000
+- assertVisible:
+    containsChild:
+      text: "Violet|Сиреневый"
+    checked: true
+- takeScreenshot: out/16-accent-persisted
+- tapOn: "Lavender|Лавандовый"
+- assertVisible:
+    containsChild:
+      text: "Lavender|Лавандовый"
+    checked: true
+- back

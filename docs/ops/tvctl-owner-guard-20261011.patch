@@ -1,0 +1,13 @@
+--- a/tvctl
++++ b/tvctl
+@@ -64,6 +64,10 @@
+         print(__doc__)
+         sys.exit(0 if args else 2)
+     host = pick_host()
++    # Require the pinned resolver on every selected host, including fallback.
++    check = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", host, "test", "-f", "/home/example/bin/tiller-tv.py"], capture_output=True, timeout=10)
++    if check.returncode != 0:
++        die("Pinned TV resolver unavailable on the selected home host; no command sent", 3)
+     remote = "python3 " + TVCTL_LOCAL + " " + " ".join(shlex.quote(a) for a in args)
+     r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+                         host, remote], capture_output=True, timeout=120)
